@@ -194,6 +194,7 @@ body {
 
 .result-thumb {
   flex: 0 0 200px;
+  min-width: 0;
   aspect-ratio: 16 / 9;
   border-radius: 10px;
   object-fit: cover;

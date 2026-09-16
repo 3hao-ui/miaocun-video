@@ -3,8 +3,10 @@ import re
 import shutil
 import threading
 import time
+import urllib.request
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import imageio_ffmpeg
 import yt_dlp
@@ -12,6 +14,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from app import douyin_fallback
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 TEMP_DIR = BASE_DIR / "temp"
@@ -56,6 +60,36 @@ class DownloadRequest(BaseModel):
     quality: str = "best"
 
 
+COOKIE_STATE: dict = {"current": None}
+BROWSER_CANDIDATES = ("firefox", "edge", "chrome")
+AUTH_ERROR_KEYS = ("cookies", "not a bot", "sign in", "login", "log in", "authentication")
+
+
+def cookie_opts() -> dict:
+    current = COOKIE_STATE["current"]
+    if current is None:
+        return {"cookiefile": str(COOKIE_FILE)} if COOKIE_FILE.exists() else {}
+    if current[0] == "browser":
+        return {"cookiesfrombrowser": (current[1],)}
+    return {"cookiefile": str(COOKIE_FILE)}
+
+
+def is_auth_error(message: str) -> bool:
+    low = message.lower()
+    return any(key in low for key in AUTH_ERROR_KEYS)
+
+
+def persist_cookie_jar(jar) -> None:
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in jar:
+        include_sub = "TRUE" if c.domain.startswith(".") else "FALSE"
+        secure = "TRUE" if c.secure else "FALSE"
+        lines.append(
+            f"{c.domain}\t{include_sub}\t{c.path}\t{secure}\t{c.expires or 0}\t{c.name}\t{c.value}"
+        )
+    COOKIE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def base_opts() -> dict:
     opts = {
         "quiet": True,
@@ -68,9 +102,72 @@ def base_opts() -> dict:
         "fragment_retries": 10,
         "retry_sleep": {"http": 3, "fragment": 3},
     }
-    if COOKIE_FILE.exists():
-        opts["cookiefile"] = str(COOKIE_FILE)
+    opts.update(cookie_opts())
     return opts
+
+
+def extract_info_unlocked(url: str) -> dict:
+    opts = base_opts()
+    opts["skip_download"] = True
+    apply_proxy(opts, url)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=False)
+    except Exception as exc:
+        if not is_auth_error(str(exc)):
+            raise
+        candidates = []
+        if COOKIE_FILE.exists():
+            candidates.append(("file",))
+        candidates += [("browser", name) for name in BROWSER_CANDIDATES]
+        last = exc
+        for source in candidates:
+            COOKIE_STATE["current"] = source
+            opts = base_opts()
+            opts["skip_download"] = True
+            apply_proxy(opts, url)
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                if source[0] == "browser":
+                    persist_cookie_jar(getattr(ydl, "cookiejar", None) or [])
+                    COOKIE_STATE["current"] = None
+                return info
+            except Exception as retry_exc:
+                last = retry_exc
+        COOKIE_STATE["current"] = None
+        raise RuntimeError(f"{exc}；自动读取浏览器 cookies 也未成功（{last}）")
+
+
+def normalize_url(url: str) -> str:
+    m = re.search(r"//(?:www\.)?douyin\.com/[^?#]*\?(?:[^#]*&)?modal_id=(\d+)", url)
+    if m:
+        return f"https://www.douyin.com/video/{m.group(1)}"
+    return url
+
+
+# 本机实测：部分网络下外国平台直连不通、必须走系统代理；国内平台直连更快更稳，故按域名区分
+PROXY_HOST_SUFFIXES = (
+    "youtube.com", "youtu.be", "googlevideo.com", "x.com", "twitter.com",
+    "vimeo.com", "instagram.com", "tiktok.com",
+)
+
+
+def system_proxy() -> str | None:
+    proxies = urllib.request.getproxies()
+    return proxies.get("https") or proxies.get("http") or None
+
+
+def needs_system_proxy(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == s or host.endswith("." + s) for s in PROXY_HOST_SUFFIXES)
+
+
+def apply_proxy(opts: dict, url: str) -> None:
+    if needs_system_proxy(url):
+        proxy = system_proxy()
+        if proxy:
+            opts["proxy"] = proxy
 
 
 def format_selector(quality: str) -> str:
@@ -108,16 +205,20 @@ def health():
 
 @app.post("/api/parse")
 def parse(req: ParseRequest):
-    url = req.url.strip()
+    url = normalize_url(req.url.strip())
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "请输入合法的 http(s) 视频链接")
-    opts = base_opts()
-    opts["skip_download"] = True
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = extract_info_unlocked(url)
     except Exception as exc:
-        raise HTTPException(422, f"解析失败：{exc}")
+        if douyin_fallback.is_douyin_url(url):
+            fallback = douyin_fallback.parse_douyin(url)
+            if fallback:
+                return fallback
+        msg = f"解析失败：{exc}"
+        if is_auth_error(str(exc)):
+            msg += "（该平台需要登录态：已尝试自动读取本机浏览器 cookies；若仍失败，请关闭已登录该平台的浏览器后重试一次，解锁成功后 cookies 会自动保存到 backend/cookies.txt 长期生效）"
+        raise HTTPException(422, msg)
 
     heights: dict[int, dict] = {}
     direct: list[dict] = []
@@ -175,7 +276,13 @@ def parse(req: ParseRequest):
     }
 
 
-def run_download(task_id: str, url: str, quality: str) -> None:
+def run_download(
+    task_id: str,
+    url: str,
+    quality: str,
+    target_url: str | None = None,
+    extra_headers: dict | None = None,
+) -> None:
     task = TASKS[task_id]
     with DOWNLOAD_SEM:
         task_dir = TEMP_DIR / task_id
@@ -208,11 +315,14 @@ def run_download(task_id: str, url: str, quality: str) -> None:
             opts["postprocessors"] = [
                 {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
             ]
+        if extra_headers:
+            opts["http_headers"] = extra_headers
+        apply_proxy(opts, target_url or url)
         try:
             for attempt in (1, 2):
                 try:
                     with yt_dlp.YoutubeDL(opts) as ydl:
-                        ydl.download([url])
+                        ydl.download([target_url or url])
                     break
                 except Exception:
                     if attempt == 2:
@@ -239,10 +349,20 @@ def run_download(task_id: str, url: str, quality: str) -> None:
 
 @app.post("/api/download")
 def download(req: DownloadRequest):
-    url = req.url.strip()
+    url = normalize_url(req.url.strip())
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "请输入合法的 http(s) 视频链接")
     task_id = uuid.uuid4().hex[:12]
+    target_url = url
+    extra_headers = None
+    if douyin_fallback.is_douyin_url(url) and COOKIE_STATE["current"] is None:
+        fallback = douyin_fallback.parse_douyin(url)
+        if fallback:
+            target_url = fallback["direct"][0]["url"]
+            extra_headers = {
+                "Referer": "https://www.douyin.com/",
+                "User-Agent": douyin_fallback.CHROME_UA,
+            }
     with TASKS_LOCK:
         TASKS[task_id] = {
             "id": task_id,
@@ -258,7 +378,11 @@ def download(req: DownloadRequest):
             "created_at": time.time(),
             "finished_at": None,
         }
-    threading.Thread(target=run_download, args=(task_id, url, req.quality), daemon=True).start()
+    threading.Thread(
+        target=run_download,
+        args=(task_id, url, req.quality, target_url, extra_headers),
+        daemon=True,
+    ).start()
     return {"task_id": task_id}
 
 

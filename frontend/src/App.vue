@@ -131,7 +131,7 @@ onUnmounted(stopPolling)
     </section>
 
     <section v-if="info" class="card result">
-      <img v-if="info.thumbnail" class="result-thumb" :src="info.thumbnail" alt="封面" />
+      <img v-if="info.thumbnail" referrerpolicy="no-referrer" class="result-thumb" :src="info.thumbnail" alt="封面" />
       <div class="result-body">
         <h2 class="result-title">{{ info.title }}</h2>
         <div class="result-meta">
@@ -155,7 +155,7 @@ onUnmounted(stopPolling)
           <button class="btn btn-primary" :disabled="!!task && task.status !== 'done' && task.status !== 'error'" @click="startDownload">
             下载到本地
           </button>
-          <button class="btn btn-ghost" :disabled="!selectedDirect" :title="selectedDirect ? '浏览器直接打开直链' : '该清晰度需服务端合并，仅支持代理下载'" @click="openDirect">
+          <button class="btn btn-ghost" :disabled="!selectedDirect || selectedDirect.needs_headers" :title="!selectedDirect ? '该清晰度需服务端合并，仅支持代理下载' : (selectedDirect.needs_headers ? '该平台直链有防盗链校验，浏览器无法直接打开，请使用下载到本地' : '浏览器直接打开直链')" @click="openDirect">
             直链打开
           </button>
         </div>

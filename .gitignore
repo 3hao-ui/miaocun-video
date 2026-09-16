@@ -19,3 +19,5 @@ frontend/vite.log
 Thumbs.db
 .idea/
 .vscode/
+backend/logs/
+backend/uvicorn.log
