@@ -106,17 +106,20 @@ def format_timestamp(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def build_transcript(cues: list[tuple[float, str]]) -> str:
+def build_transcript(cues: list[tuple[float, str]], target_paragraphs: int = 12) -> str:
     """把字幕行拼成带时间戳段落的纯文本，供 LLM 使用。
 
-    每约 500 字起一个新段落并标注 [mm:ss]，兼顾可读性与 token 开销。
+    分段长度自适应（总字数/目标段数，夹在 60~800 字）：短视频也有多个时间戳标记，
+    章节时间线才拿得到互不相同的 start；长视频标记数不至于爆炸。
     """
+    total = sum(len(t) for _, t in cues)
+    step = min(800, max(60, total // max(1, target_paragraphs)))
     chunks: list[str] = []
     buf: list[str] = []
     buf_chars = 0
     chunk_start = cues[0][0] if cues else 0.0
     for start, text in cues:
-        if buf_chars >= 500:
+        if buf_chars >= step:
             chunks.append(f"[{format_timestamp(chunk_start)}] " + "".join(buf))
             buf, buf_chars, chunk_start = [], 0, start
         buf.append(text)
@@ -151,15 +154,17 @@ SUMMARIZE_SYSTEM = (
     "你是视频内容分析助手。根据视频标题和带 [mm:ss] 时间戳的字幕稿做总结，"
     "输出严格的 JSON（不要 Markdown 代码块、不要多余文字），结构如下：\n"
     f"{_SUMMARY_SHAPE}\n"
-    "要求：全部用简体中文；chapters 为 4~10 个，start 必须取自字幕稿中出现过的时间戳；"
-    "terms 只收录字幕稿中确实讲解过的术语，没有则给空数组；忠实原意，不编造。"
+    "要求：全部用简体中文；chapters 为 3~10 个，按时间顺序覆盖全片，"
+    "start 必须取自字幕稿中出现过的时间戳，且相邻章节的 start 不得相同；"
+    "terms 收录视频中的重要概念、专有名词或事件名（3~8 个，附一句话解释），"
+    "确实没有任何概念时才给空数组；忠实原意，不编造。"
 )
 
 CHUNK_SYSTEM = (
     "你是视频内容分析助手。用户给你长视频字幕稿的一个片段（带 [mm:ss] 绝对时间戳），"
     '请提取 JSON（不要代码块）：{"chapters": [{"start": "mm:ss", "title": "...", "summary": "百字内"}], '
     '"key_points": ["要点，最多8条"], "terms": [{"term": "...", "definition": "..."}]}。'
-    "chapters 的 start 必须取自片段内出现过的时间戳；忠实原意，全部简体中文。"
+    "chapters 的 start 必须取自片段内出现过的时间戳，相邻章节的 start 不得相同；忠实原意，全部简体中文。"
 )
 
 MERGE_SYSTEM = (
