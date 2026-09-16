@@ -461,3 +461,158 @@ body {
     width: 100%;
   }
 }
+
+/* ---- AI 智能总结 ---- */
+.btn-ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  background: linear-gradient(120deg, #8b5cf6, var(--primary));
+  box-shadow: 0 4px 14px -4px rgba(139, 92, 246, 0.5);
+}
+
+.btn-ai:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.summary {
+  margin-top: 14px;
+  padding: 18px;
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.summary-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.summary-lang {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.summary-copy {
+  margin-left: auto;
+  padding: 7px 14px;
+  font-size: 12px;
+}
+
+.summary-loading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  color: var(--sub);
+  font-size: 13px;
+}
+
+.summary-loading small {
+  width: 100%;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--ring);
+  border-top-color: var(--primary);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.summary-error {
+  margin: 0;
+  max-width: none;
+}
+
+.summary-para {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.summary-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.summary-list li {
+  margin: 4px 0;
+}
+
+.summary-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 12px;
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.chapter {
+  display: flex;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.chapter-time {
+  flex: none;
+  height: fit-content;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background: #eaf3ff;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-body {
+  min-width: 0;
+}
+
+.chapter-body b {
+  font-size: 14px;
+}
+
+.chapter-body p {
+  margin: 4px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.term {
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.term b {
+  color: var(--ink);
+}
+
+.pro-item.live {
+  background: linear-gradient(120deg, #f472b6, #8b5cf6 55%, #1777ff);
+  color: #fff;
+}

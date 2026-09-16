@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app import douyin_fallback
+from app import summarizer
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 TEMP_DIR = BASE_DIR / "temp"
@@ -427,3 +428,71 @@ def cleanup_loop() -> None:
 
 
 threading.Thread(target=cleanup_loop, daemon=True).start()
+
+
+# ---------------------------------------------------------------------------
+# AI 视频总结（一期精简版）：字幕 → DeepSeek 结构化总结；纯新增，不影响下载链路
+# ---------------------------------------------------------------------------
+
+SUMMARIZE_SEM = threading.Semaphore(1)  # LLM 调用串行，控成本防并发超支
+SUMMARY_CACHE: dict[str, tuple[float, dict]] = {}  # url -> (完成时间, 总结结果)
+SUMMARY_CACHE_TTL = 60 * 60
+
+
+class SummarizeRequest(BaseModel):
+    url: str
+    title: str | None = None  # 前端把 parse 拿到的标题带上，省一次元数据提取
+
+
+def run_summarize(task_id: str, url: str, title: str) -> None:
+    task = TASKS[task_id]
+    workdir = TEMP_DIR / f"sum_{task_id}"
+    with SUMMARIZE_SEM:
+        task["status"] = "summarizing"
+        try:
+            workdir.mkdir(exist_ok=True)
+            cues, lang = summarizer.fetch_subtitles(url, workdir)
+            transcript = summarizer.build_transcript(cues)
+            result = summarizer.summarize_video(title, transcript)
+            result["lang"] = lang
+            SUMMARY_CACHE[url] = (time.time(), result)
+            task.update(
+                status="done", percent=100.0, summary=result, finished_at=time.time()
+            )
+        except Exception as exc:
+            task.update(status="error", error=str(exc), finished_at=time.time())
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/summarize")
+def summarize(req: SummarizeRequest):
+    url = normalize_url(req.url.strip())
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    if douyin_fallback.is_douyin_url(url):
+        raise HTTPException(422, "抖音视频没有可提取的字幕，暂不支持 AI 总结")
+
+    task_id = uuid.uuid4().hex[:12]
+    title = (req.title or "").strip() or "未命名视频"
+    with TASKS_LOCK:
+        TASKS[task_id] = {
+            "id": task_id,
+            "url": url,
+            "type": "summary",
+            "status": "queued",
+            "percent": 0.0,
+            "summary": None,
+            "error": None,
+            "created_at": time.time(),
+            "finished_at": None,
+        }
+    task = TASKS[task_id]
+
+    cached = SUMMARY_CACHE.get(url)
+    if cached and time.time() - cached[0] <= SUMMARY_CACHE_TTL:
+        task.update(status="done", percent=100.0, summary=cached[1], finished_at=time.time())
+        return {"task_id": task_id, "cached": True}
+
+    threading.Thread(target=run_summarize, args=(task_id, url, title), daemon=True).start()
+    return {"task_id": task_id, "cached": False}

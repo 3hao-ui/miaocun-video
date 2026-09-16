@@ -38,6 +38,10 @@ async function parse() {
   errorMsg.value = ''
   info.value = null
   task.value = null
+  summary.value = null
+  summaryTask.value = null
+  summaryError.value = ''
+  stopSummaryPolling()
   stopPolling()
   try {
     const res = await fetch('/api/parse', {
@@ -96,7 +100,120 @@ function openDirect() {
   if (selectedDirect.value) window.open(selectedDirect.value.url, '_blank')
 }
 
-onUnmounted(stopPolling)
+// ---- AI 智能总结 ----
+const summaryTask = ref(null)
+const summary = ref(null)
+const summaryError = ref('')
+const copied = ref(false)
+const copyFailed = ref(false)
+let summaryTimer = null
+
+const summaryStatusText = {
+  queued: '排队中…',
+  summarizing: 'AI 正在阅读字幕并生成总结…',
+}
+
+const summaryLoading = computed(
+  () => !!summaryTask.value && summaryTask.value.status !== 'done' && summaryTask.value.status !== 'error'
+)
+
+function stopSummaryPolling() {
+  if (summaryTimer) {
+    clearInterval(summaryTimer)
+    summaryTimer = null
+  }
+}
+
+async function startSummarize() {
+  if (!info.value) return
+  summaryError.value = ''
+  summary.value = null
+  copied.value = false
+  copyFailed.value = false
+  try {
+    const res = await fetch('/api/summarize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url.value.trim(), title: info.value.title }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || '创建总结任务失败')
+    summaryTask.value = { id: data.task_id, status: 'queued' }
+    stopSummaryPolling()
+    summaryTimer = setInterval(pollSummaryTask, 800)
+  } catch (err) {
+    summaryTask.value = null
+    summaryError.value = err.message
+  }
+}
+
+async function pollSummaryTask() {
+  if (!summaryTask.value) return stopSummaryPolling()
+  try {
+    const res = await fetch(`/api/tasks/${summaryTask.value.id}`)
+    if (!res.ok) return stopSummaryPolling()
+    const data = await res.json()
+    summaryTask.value = data
+    if (data.status === 'done') {
+      summary.value = data.summary
+      stopSummaryPolling()
+    } else if (data.status === 'error') {
+      summaryError.value = data.error
+      stopSummaryPolling()
+    }
+  } catch {
+    /* transient network hiccup, keep polling */
+  }
+}
+
+const summaryMarkdown = computed(() => {
+  const s = summary.value
+  if (!s) return ''
+  let md = `# ${info.value?.title || '视频总结'}\n\n## 摘要\n${(s.summary || []).join('\n\n')}`
+  if (s.highlights?.length) md += `\n\n## 亮点\n${s.highlights.map((h) => `- ${h}`).join('\n')}`
+  if (s.tags?.length) md += `\n\n${s.tags.map((t) => `#${t}`).join(' ')}`
+  if (s.chapters?.length)
+    md += `\n\n## 章节时间线\n${s.chapters.map((c) => `- [${c.start}] ${c.title}：${c.summary}`).join('\n')}`
+  if (s.terms?.length) md += `\n\n## 术语解释\n${s.terms.map((t) => `- ${t.term}：${t.definition}`).join('\n')}`
+  return md
+})
+
+async function copySummary() {
+  const text = summaryMarkdown.value
+  let ok = false
+  try {
+    await navigator.clipboard.writeText(text)
+    ok = true
+  } catch {
+    /* 权限不可用时走兜底 */
+  }
+  if (!ok) {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      /* 复制失败，静默 */
+    }
+    ta.remove()
+  }
+  if (ok) {
+    copied.value = true
+    setTimeout(() => (copied.value = false), 1500)
+  } else {
+    copyFailed.value = true
+    setTimeout(() => (copyFailed.value = false), 1500)
+  }
+}
+
+onUnmounted(() => {
+  stopPolling()
+  stopSummaryPolling()
+})
 </script>
 
 <template>
@@ -125,7 +242,7 @@ onUnmounted(stopPolling)
         </button>
       </form>
       <div class="hero-tags">
-        <span>#免安装</span><span>#无水印</span><span>#最高4K</span><span>#手机可用</span><span>#批量即将上线</span>
+        <span>#免安装</span><span>#无水印</span><span>#最高4K</span><span>#手机可用</span><span>#AI总结</span><span>#批量即将上线</span>
       </div>
       <div v-if="errorMsg" class="error-tip">{{ errorMsg }}</div>
     </section>
@@ -158,6 +275,10 @@ onUnmounted(stopPolling)
           <button class="btn btn-ghost" :disabled="!selectedDirect || selectedDirect.needs_headers" :title="!selectedDirect ? '该清晰度需服务端合并，仅支持代理下载' : (selectedDirect.needs_headers ? '该平台直链有防盗链校验，浏览器无法直接打开，请使用下载到本地' : '浏览器直接打开直链')" @click="openDirect">
             直链打开
           </button>
+          <button class="btn btn-ai" :disabled="summaryLoading" title="提取视频字幕，AI 生成摘要、要点、章节时间线与术语解释" @click="startSummarize">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.7 5.6 1.9-5.6 1.9L12 18.1l-1.9-5.6L4.5 10.6l5.6-1.9L12 3z" /><path d="m19 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" /></svg>
+            {{ summaryLoading ? 'AI 总结中…' : 'AI 智能总结' }}
+          </button>
         </div>
         <div v-if="task" class="progress-wrap">
           <div class="progress-bar">
@@ -177,6 +298,52 @@ onUnmounted(stopPolling)
       </div>
     </section>
 
+    <section v-if="summaryTask || summaryError" class="card summary">
+      <template v-if="summaryLoading">
+        <div class="summary-head"><h2>AI 智能总结</h2></div>
+        <div class="summary-loading">
+          <span class="spinner"></span>
+          {{ summaryStatusText[summaryTask.status] || summaryTask.status }}
+          <small>首次生成约 10~60 秒，长视频会久一些；同一视频 1 小时内再次总结秒出</small>
+        </div>
+      </template>
+      <div v-else-if="summaryError && !summary" class="error-tip summary-error">{{ summaryError }}</div>
+      <template v-else-if="summary">
+        <div class="summary-head">
+          <h2>AI 智能总结</h2>
+          <span v-if="summary.lang" class="summary-lang">#字幕语言 {{ summary.lang }}</span>
+          <button class="btn btn-ghost summary-copy" @click="copySummary">{{ copied ? '已复制' : copyFailed ? '复制失败' : '复制 Markdown' }}</button>
+        </div>
+        <template v-if="summary.summary && summary.summary.length">
+          <div class="section-label">摘要</div>
+          <p v-for="(p, i) in summary.summary" :key="'s' + i" class="summary-para">{{ p }}</p>
+        </template>
+        <template v-if="summary.highlights && summary.highlights.length">
+          <div class="section-label">亮点</div>
+          <ul class="summary-list">
+            <li v-for="(h, i) in summary.highlights" :key="'h' + i">{{ h }}</li>
+          </ul>
+        </template>
+        <div v-if="summary.tags && summary.tags.length" class="summary-tags">
+          <span v-for="t in summary.tags" :key="t">#{{ t }}</span>
+        </div>
+        <template v-if="summary.chapters && summary.chapters.length">
+          <div class="section-label">章节时间线</div>
+          <div v-for="(c, i) in summary.chapters" :key="'c' + i" class="chapter">
+            <span class="chapter-time">{{ c.start }}</span>
+            <div class="chapter-body">
+              <b>{{ c.title }}</b>
+              <p>{{ c.summary }}</p>
+            </div>
+          </div>
+        </template>
+        <template v-if="summary.terms && summary.terms.length">
+          <div class="section-label">术语解释</div>
+          <div v-for="(t, i) in summary.terms" :key="'t' + i" class="term"><b>{{ t.term }}</b>：{{ t.definition }}</div>
+        </template>
+      </template>
+    </section>
+
     <section id="pro" class="pro-banner">
       <h2>Pro 会员 · 把下载体验拉满</h2>
       <p>免费版已覆盖日常下载，Pro 为重度用户准备</p>
@@ -184,7 +351,7 @@ onUnmounted(stopPolling)
         <span class="pro-item">4K 原画下载</span>
         <span class="pro-item">批量队列</span>
         <span class="pro-item">字幕翻译</span>
-        <span class="pro-item">AI 视频总结</span>
+        <span class="pro-item live">AI 视频总结 · 已上线</span>
       </div>
       <span class="pro-note">即将上线 · 敬请期待</span>
     </section>
