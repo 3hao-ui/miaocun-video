@@ -9,6 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "html-to-image": "^1.11.13",
+    "markmap-lib": "^0.18.12",
+    "markmap-view": "^0.18.12",
     "vue": "^3.5.42"
   },
   "devDependencies": {

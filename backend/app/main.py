@@ -496,3 +496,122 @@ def summarize(req: SummarizeRequest):
 
     threading.Thread(target=run_summarize, args=(task_id, url, title), daemon=True).start()
     return {"task_id": task_id, "cached": False}
+
+
+# ---------------------------------------------------------------------------
+# 第一批 A：字幕下载 + 在线阅读。复用 summarizer 字幕链路，生成 SRT 文本回传
+# 前端拿到 content 后既可页面内阅读，也可用 Blob 直接下载，无需额外文件端点
+# ---------------------------------------------------------------------------
+
+class SubtitleRequest(BaseModel):
+    url: str
+
+
+def run_subtitle(task_id: str, url: str) -> None:
+    task = TASKS[task_id]
+    workdir = TEMP_DIR / f"sub_{task_id}"
+    try:
+        task["status"] = "fetching"
+        workdir.mkdir(exist_ok=True)
+        cues, lang = summarizer.fetch_subtitles(url, workdir)
+        srt = summarizer.build_srt(cues)
+        task.update(
+            status="done",
+            percent=100.0,
+            subtitle={"lang": lang, "format": "srt", "content": srt, "lines": len(cues)},
+            finished_at=time.time(),
+        )
+    except Exception as exc:
+        task.update(status="error", error=str(exc), finished_at=time.time())
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/subtitle")
+def subtitle(req: SubtitleRequest):
+    url = normalize_url(req.url.strip())
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    if douyin_fallback.is_douyin_url(url):
+        raise HTTPException(422, "抖音视频没有可提取的字幕，暂不支持字幕下载")
+
+    task_id = uuid.uuid4().hex[:12]
+    with TASKS_LOCK:
+        TASKS[task_id] = {
+            "id": task_id,
+            "url": url,
+            "type": "subtitle",
+            "status": "queued",
+            "percent": 0.0,
+            "subtitle": None,
+            "error": None,
+            "created_at": time.time(),
+            "finished_at": None,
+        }
+    threading.Thread(target=run_subtitle, args=(task_id, url), daemon=True).start()
+    return {"task_id": task_id}
+
+
+# ---------------------------------------------------------------------------
+# 第一批 C：思维导图。独立于 /api/summarize，纯新增；LLM 调用复用 SUMMARIZE_SEM 串行
+# ---------------------------------------------------------------------------
+
+MINDMAP_CACHE: dict[str, tuple[float, dict]] = {}  # url -> (完成时间, 思维导图结果)
+MINDMAP_CACHE_TTL = 60 * 60
+
+
+class MindmapRequest(BaseModel):
+    url: str
+    title: str | None = None
+
+
+def run_mindmap(task_id: str, url: str, title: str) -> None:
+    task = TASKS[task_id]
+    workdir = TEMP_DIR / f"map_{task_id}"
+    with SUMMARIZE_SEM:
+        task["status"] = "summarizing"
+        try:
+            workdir.mkdir(exist_ok=True)
+            cues, lang = summarizer.fetch_subtitles(url, workdir)
+            transcript = summarizer.build_transcript(cues)
+            markdown = summarizer.build_mindmap_markdown(title, transcript)
+            result = {"markdown": markdown, "lang": lang}
+            MINDMAP_CACHE[url] = (time.time(), result)
+            task.update(status="done", percent=100.0, mindmap=result, finished_at=time.time())
+        except Exception as exc:
+            task.update(status="error", error=str(exc), finished_at=time.time())
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/mindmap")
+def mindmap(req: MindmapRequest):
+    url = normalize_url(req.url.strip())
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    if douyin_fallback.is_douyin_url(url):
+        raise HTTPException(422, "抖音视频没有可提取的字幕，暂不支持思维导图")
+
+    task_id = uuid.uuid4().hex[:12]
+    title = (req.title or "").strip() or "未命名视频"
+    with TASKS_LOCK:
+        TASKS[task_id] = {
+            "id": task_id,
+            "url": url,
+            "type": "mindmap",
+            "status": "queued",
+            "percent": 0.0,
+            "mindmap": None,
+            "error": None,
+            "created_at": time.time(),
+            "finished_at": None,
+        }
+    task = TASKS[task_id]
+
+    cached = MINDMAP_CACHE.get(url)
+    if cached and time.time() - cached[0] <= MINDMAP_CACHE_TTL:
+        task.update(status="done", percent=100.0, mindmap=cached[1], finished_at=time.time())
+        return {"task_id": task_id, "cached": True}
+
+    threading.Thread(target=run_mindmap, args=(task_id, url, title), daemon=True).start()
+    return {"task_id": task_id, "cached": False}

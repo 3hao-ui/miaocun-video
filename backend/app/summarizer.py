@@ -356,3 +356,117 @@ def summarize_video(title: str, transcript: str) -> dict:
     else:
         data = _summarize_long(title, transcript)
     return _normalize_summary(data)
+
+
+# ---------------------------------------------------------------------------
+# 字幕导出（第一批 A）：把去重后的字幕行生成标准 SRT，供前端在线阅读 + Blob 下载
+# ---------------------------------------------------------------------------
+
+def _seconds_to_srt_ts(seconds: float) -> str:
+    if seconds < 0:
+        seconds = 0.0
+    ms = int(round(seconds * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def build_srt(cues: list[tuple[float, str]]) -> str:
+    """由 (起始秒, 文本) 字幕行生成标准 SRT 文本；结束时间取下一句起点（末句 +2s）。"""
+    out: list[str] = []
+    n = len(cues)
+    for i, (start, text) in enumerate(cues):
+        end = cues[i + 1][0] if i + 1 < n else start + 2.0
+        if end <= start:
+            end = start + 1.0
+        out.append(str(i + 1))
+        out.append(f"{_seconds_to_srt_ts(start)} --> {_seconds_to_srt_ts(end)}")
+        out.append(text)
+        out.append("")
+    return "\n".join(out).strip() + "\n"
+
+
+# ---------------------------------------------------------------------------
+# 思维导图（第一批 C）：独立 LLM 调用输出 Markdown 层级大纲，前端用 markmap 渲染
+# 与已验收的 summarize_video 完全解耦，不共用提示词、不影响总结链路
+# ---------------------------------------------------------------------------
+
+MINDMAP_SYSTEM = (
+    "你是视频内容分析助手。根据视频标题和带 [mm:ss] 时间戳的字幕稿，"
+    "提炼一份层级清晰的思维导图，直接用 Markdown 输出（不要 JSON、不要 ``` 代码块围栏、不要多余解释）。\n"
+    "格式要求：\n"
+    "1. 第一行为 '# 中心主题'（用视频标题或最核心的主题，作为脑图根节点）；\n"
+    "2. 下面用 2~5 个 '## 一级分支' 概括视频主要板块；\n"
+    "3. 每个一级分支下用 '-'、缩进两空格的 '  -'、再缩进的 '    -' 逐层展开 2~4 级要点；\n"
+    "4. 叶子节点尽量精炼（≤15 字），忠实原意、全部简体中文、不编造；\n"
+    "5. 整体节点数控制在 60 个以内，让人一眼看清视频的知识结构。"
+)
+
+
+def _chat_text(messages: list[dict], timeout: int = 180) -> str:
+    """与 _chat_json 同源的对话调用，但返回原始文本（思维导图用 Markdown，不用 JSON 模式）。"""
+    api_key = llm_api_key()
+    if not api_key:
+        raise LLMNotConfiguredError(
+            "未配置 DeepSeek API Key：请设置环境变量 DEEPSEEK_API_KEY，"
+            '或在 backend/config.json 写入 {"deepseek_api_key": "sk-..."}'
+        )
+    payload = json.dumps(
+        {
+            "model": llm_model(),
+            "messages": messages,
+            "temperature": 0.3,
+            "max_tokens": MAX_OUTPUT_TOKENS,
+            # v4-pro 默认开启思维链，此处关闭以省时省 token、避免正文被推理挤占
+            "thinking": {"type": "disabled"},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        DEEPSEEK_API_URL,
+        data=payload,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"DeepSeek 接口报错 HTTP {exc.code}：{body}") from exc
+    return data["choices"][0]["message"]["content"].strip()
+
+
+def _strip_fence(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _condense_transcript(transcript: str, limit: int) -> str:
+    """超长字幕稿按段落均匀抽样压缩到 limit 字以内，保留全片首中尾覆盖（思维导图只需概览）。"""
+    if len(transcript) <= limit:
+        return transcript
+    paras = [p for p in transcript.split("\n") if p.strip()]
+    total = sum(len(p) for p in paras) or 1
+    k = max(1, round(total / limit))
+    kept = [p for i, p in enumerate(paras) if i % k == 0]
+    result = "\n".join(kept)
+    while len(result) > limit and k < len(paras):
+        k += 1
+        kept = [p for i, p in enumerate(paras) if i % k == 0]
+        result = "\n".join(kept)
+    return result[:limit]
+
+
+def build_mindmap_markdown(title: str, transcript: str) -> str:
+    """生成思维导图的 Markdown 大纲（根 #、一级 ##、叶子嵌套 -）。"""
+    condensed = _condense_transcript(transcript, MAX_TRANSCRIPT_CHARS)
+    text = _chat_text(
+        [
+            {"role": "system", "content": MINDMAP_SYSTEM},
+            {"role": "user", "content": f"视频标题：{title}\n字幕稿：\n{condensed}"},
+        ]
+    )
+    return _strip_fence(text)

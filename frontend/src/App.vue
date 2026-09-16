@@ -1,5 +1,8 @@
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { Transformer } from 'markmap-lib'
+import { Markmap, loadCSS, loadJS } from 'markmap-view'
+import { toPng } from 'html-to-image'
 
 const url = ref('')
 const parsing = ref(false)
@@ -42,6 +45,20 @@ async function parse() {
   summaryTask.value = null
   summaryError.value = ''
   stopSummaryPolling()
+  subtitle.value = null
+  subtitleTask.value = null
+  subtitleError.value = ''
+  showSubtitleReader.value = false
+  stopSubtitlePolling()
+  mindmap.value = null
+  mindmapTask.value = null
+  mindmapError.value = ''
+  mindmapFullscreen.value = false
+  stopMindmapPolling()
+  if (mm) {
+    mm.destroy()
+    mm = null
+  }
   stopPolling()
   try {
     const res = await fetch('/api/parse', {
@@ -210,9 +227,295 @@ async function copySummary() {
   }
 }
 
+// ---- 字幕下载 + 在线阅读（第一批 A）----
+const subtitleTask = ref(null)
+const subtitle = ref(null)
+const subtitleError = ref('')
+const showSubtitleReader = ref(false)
+let subtitleTimer = null
+
+const subtitleLoading = computed(
+  () => !!subtitleTask.value && subtitleTask.value.status !== 'done' && subtitleTask.value.status !== 'error'
+)
+
+function stopSubtitlePolling() {
+  if (subtitleTimer) {
+    clearInterval(subtitleTimer)
+    subtitleTimer = null
+  }
+}
+
+async function startSubtitle() {
+  if (!info.value) return
+  subtitleError.value = ''
+  subtitle.value = null
+  showSubtitleReader.value = false
+  try {
+    const res = await fetch('/api/subtitle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url.value.trim() }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || '创建字幕任务失败')
+    subtitleTask.value = { id: data.task_id, status: 'queued' }
+    stopSubtitlePolling()
+    subtitleTimer = setInterval(pollSubtitleTask, 800)
+  } catch (err) {
+    subtitleTask.value = null
+    subtitleError.value = err.message
+  }
+}
+
+async function pollSubtitleTask() {
+  if (!subtitleTask.value) return stopSubtitlePolling()
+  try {
+    const res = await fetch(`/api/tasks/${subtitleTask.value.id}`)
+    if (!res.ok) return stopSubtitlePolling()
+    const data = await res.json()
+    subtitleTask.value = data
+    if (data.status === 'done') {
+      subtitle.value = data.subtitle
+      showSubtitleReader.value = true
+      stopSubtitlePolling()
+    } else if (data.status === 'error') {
+      subtitleError.value = data.error
+      stopSubtitlePolling()
+    }
+  } catch {
+    /* transient network hiccup, keep polling */
+  }
+}
+
+const subtitleCues = computed(() => {
+  const content = subtitle.value?.content
+  if (!content) return []
+  const out = []
+  for (const block of content.split(/\n\s*\n/)) {
+    const lines = block.split('\n').filter((l) => l.trim())
+    const tsIdx = lines.findIndex((l) => l.includes('-->'))
+    if (tsIdx < 0) continue
+    const start = lines[tsIdx].split('-->')[0].trim().replace(',', '.')
+    out.push({ start, text: lines.slice(tsIdx + 1).join(' ') })
+  }
+  return out
+})
+
+function safeName(fallback) {
+  return (info.value?.title || fallback).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
+}
+
+function downloadSubtitle() {
+  if (!subtitle.value) return
+  const blob = new Blob([subtitle.value.content], { type: 'text/plain;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${safeName('subtitle')}.srt`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+// ---- 思维导图（第一批 C）----
+const mindmapTask = ref(null)
+const mindmap = ref(null)
+const mindmapError = ref('')
+const mindmapFullscreen = ref(false)
+const exportingPng = ref(false)
+const mindmapSvg = ref(null)
+let mindmapTimer = null
+let mm = null
+let transformer = null
+
+const mindmapLoading = computed(
+  () => !!mindmapTask.value && mindmapTask.value.status !== 'done' && mindmapTask.value.status !== 'error'
+)
+
+function stopMindmapPolling() {
+  if (mindmapTimer) {
+    clearInterval(mindmapTimer)
+    mindmapTimer = null
+  }
+}
+
+async function startMindmap() {
+  if (!info.value) return
+  mindmapError.value = ''
+  mindmap.value = null
+  try {
+    const res = await fetch('/api/mindmap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url.value.trim(), title: info.value.title }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || '创建思维导图任务失败')
+    mindmapTask.value = { id: data.task_id, status: 'queued' }
+    stopMindmapPolling()
+    mindmapTimer = setInterval(pollMindmapTask, 800)
+  } catch (err) {
+    mindmapTask.value = null
+    mindmapError.value = err.message
+  }
+}
+
+async function pollMindmapTask() {
+  if (!mindmapTask.value) return stopMindmapPolling()
+  try {
+    const res = await fetch(`/api/tasks/${mindmapTask.value.id}`)
+    if (!res.ok) return stopMindmapPolling()
+    const data = await res.json()
+    mindmapTask.value = data
+    if (data.status === 'done') {
+      mindmap.value = data.mindmap
+      stopMindmapPolling()
+      await nextTick()
+      renderMindmap()
+    } else if (data.status === 'error') {
+      mindmapError.value = data.error
+      stopMindmapPolling()
+    }
+  } catch {
+    /* transient network hiccup, keep polling */
+  }
+}
+
+function renderMindmap() {
+  if (!mindmap.value || !mindmapSvg.value) return
+  if (!transformer) transformer = new Transformer()
+  const { root, features } = transformer.transform(mindmap.value.markdown)
+  const { styles, scripts } = transformer.getUsedAssets(features)
+  if (styles) loadCSS(styles)
+  if (!mm) {
+    mm = Markmap.create(
+      mindmapSvg.value,
+      { autoFit: true, duration: 0, maxWidth: 300, initialExpandLevel: -1, spacingVertical: 8, paddingX: 12 },
+      root
+    )
+  } else {
+    mm.setData(root)
+    mm.fit()
+  }
+  if (scripts) loadJS(scripts, { getMarkmap: () => ({ Transformer, Markmap, loadCSS, loadJS }) })
+}
+
+function toggleMindmapFullscreen() {
+  mindmapFullscreen.value = !mindmapFullscreen.value
+  nextTick(() => {
+    if (mm) mm.fit()
+  })
+}
+
+async function exportMindmapPng() {
+  if (!mindmapSvg.value) return
+  exportingPng.value = true
+  mindmapError.value = ''
+  try {
+    if (mm) mm.fit()
+    await nextTick()
+    const dataUrl = await Promise.race([
+      toPng(mindmapSvg.value, {
+        pixelRatio: 3,
+        backgroundColor: '#ffffff',
+        skipFonts: true,
+      }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('导出超时，请点击重试（或先切换全屏再导出）')), 20000)
+      ),
+    ])
+    const a = document.createElement('a')
+    a.href = dataUrl
+    a.download = `${safeName('mindmap')}-思维导图.png`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } catch (err) {
+    mindmapError.value = `导出图片失败：${err?.message || err}`
+  } finally {
+    exportingPng.value = false
+  }
+}
+
+// ---- 批量下载队列（第一批 B：纯前端复用既有 /api/download 与 /api/tasks）----
+const batchOpen = ref(false)
+const batchText = ref('')
+const batchQuality = ref('best')
+const batchItems = ref([])
+let batchTimer = null
+
+function stopBatchPolling() {
+  if (batchTimer) {
+    clearInterval(batchTimer)
+    batchTimer = null
+  }
+}
+
+async function addBatch() {
+  const links = batchText.value.split('\n').map((s) => s.trim()).filter(Boolean)
+  if (!links.length) return
+  for (const link of links) {
+    try {
+      const res = await fetch('/api/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: link, quality: batchQuality.value }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || '创建任务失败')
+      batchItems.value.push({
+        id: data.task_id, url: link, quality: batchQuality.value,
+        status: 'queued', percent: 0, speed: null, eta: null, filename: null, size: null, error: null,
+      })
+    } catch (err) {
+      batchItems.value.push({
+        id: null, url: link, quality: batchQuality.value,
+        status: 'error', percent: 0, error: err.message,
+      })
+    }
+  }
+  batchText.value = ''
+  if (!batchTimer) batchTimer = setInterval(pollBatch, 1000)
+}
+
+async function pollBatch() {
+  const active = batchItems.value.filter((it) => it.id && it.status !== 'done' && it.status !== 'error')
+  if (!active.length) return stopBatchPolling()
+  await Promise.all(
+    active.map(async (it) => {
+      try {
+        const res = await fetch(`/api/tasks/${it.id}`)
+        if (!res.ok) return
+        const t = await res.json()
+        Object.assign(it, {
+          status: t.status, percent: t.percent, speed: t.speed, eta: t.eta,
+          filename: t.filename, size: t.size, error: t.error,
+        })
+      } catch {
+        /* keep polling */
+      }
+    })
+  )
+}
+
+function saveBatchFile(item) {
+  if (item?.id) window.location.href = `/api/file/${item.id}`
+}
+
+function clearBatchDone() {
+  batchItems.value = batchItems.value.filter((it) => it.status !== 'done' && it.status !== 'error')
+}
+
 onUnmounted(() => {
   stopPolling()
   stopSummaryPolling()
+  stopSubtitlePolling()
+  stopMindmapPolling()
+  stopBatchPolling()
+  if (mm) {
+    mm.destroy()
+    mm = null
+  }
 })
 </script>
 
@@ -242,9 +545,54 @@ onUnmounted(() => {
         </button>
       </form>
       <div class="hero-tags">
-        <span>#免安装</span><span>#无水印</span><span>#最高4K</span><span>#手机可用</span><span>#AI总结</span><span>#批量即将上线</span>
+        <span>#免安装</span><span>#无水印</span><span>#最高4K</span><span>#手机可用</span><span>#AI总结</span><span>#字幕下载</span><span>#思维导图</span><span>#批量下载</span>
       </div>
       <div v-if="errorMsg" class="error-tip">{{ errorMsg }}</div>
+      <div class="hero-batch">
+        <button class="btn btn-ghost" type="button" @click="batchOpen = !batchOpen">
+          {{ batchOpen ? '收起批量下载' : '批量下载多个视频' }}
+        </button>
+      </div>
+    </section>
+
+    <section v-if="batchOpen" class="card batch">
+      <div class="section-label">批量下载 · 每行一个视频链接</div>
+      <textarea
+        v-model="batchText"
+        class="batch-input"
+        rows="5"
+        placeholder="https://www.bilibili.com/video/BV…&#10;https://www.bilibili.com/video/BV…&#10;（每行一个，抖音暂不支持批量）"
+      ></textarea>
+      <div class="batch-controls">
+        <select v-model="batchQuality" class="batch-select">
+          <option value="best">最高画质</option>
+          <option value="1080">1080P</option>
+          <option value="720">720P</option>
+          <option value="audio">仅音频 MP3</option>
+        </select>
+        <button class="btn btn-primary" :disabled="!batchText.trim()" @click="addBatch">加入下载队列</button>
+        <button v-if="batchItems.length" class="btn btn-ghost" @click="clearBatchDone">清除已完成</button>
+      </div>
+      <div v-if="batchItems.length" class="batch-list">
+        <div v-for="(it, i) in batchItems" :key="i" class="batch-item">
+          <div class="batch-item-top">
+            <span class="batch-url" :title="it.url">{{ it.filename || it.url }}</span>
+            <span class="batch-status" :class="{ ok: it.status === 'done', fail: it.status === 'error' }">
+              {{ statusText[it.status] || it.status }}
+            </span>
+          </div>
+          <div class="progress-bar">
+            <div class="progress-fill" :style="{ width: (it.status === 'done' ? 100 : it.percent || 0) + '%' }"></div>
+          </div>
+          <div class="batch-item-bottom">
+            <span v-if="it.status === 'downloading'">{{ it.percent }}% · {{ it.speed || '' }} · 剩余 {{ it.eta || '…' }}</span>
+            <span v-else-if="it.status === 'error'" class="fail">{{ it.error }}</span>
+            <span v-else-if="it.status === 'done'">文件大小 {{ it.size }}</span>
+            <span v-else>{{ statusText[it.status] || it.status }}</span>
+            <button v-if="it.status === 'done'" class="btn btn-primary batch-save" @click="saveBatchFile(it)">保存文件</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section v-if="info" class="card result">
@@ -278,6 +626,12 @@ onUnmounted(() => {
           <button class="btn btn-ai" :disabled="summaryLoading" title="提取视频字幕，AI 生成摘要、要点、章节时间线与术语解释" @click="startSummarize">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.7 5.6 1.9-5.6 1.9L12 18.1l-1.9-5.6L4.5 10.6l5.6-1.9L12 3z" /><path d="m19 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" /></svg>
             {{ summaryLoading ? 'AI 总结中…' : 'AI 智能总结' }}
+          </button>
+          <button class="btn btn-ghost" :disabled="subtitleLoading" title="提取视频字幕，可在线阅读全文并下载 .srt 文件" @click="startSubtitle">
+            {{ subtitleLoading ? '字幕提取中…' : '下载字幕' }}
+          </button>
+          <button class="btn btn-ghost" :disabled="mindmapLoading" title="AI 生成视频知识思维导图，支持全屏展示与高清 PNG 下载" @click="startMindmap">
+            {{ mindmapLoading ? '脑图生成中…' : '思维导图' }}
           </button>
         </div>
         <div v-if="task" class="progress-wrap">
@@ -344,16 +698,63 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <section v-if="subtitleTask || subtitleError" class="card subtitle-card">
+      <template v-if="subtitleLoading">
+        <div class="summary-head"><h2>字幕提取</h2></div>
+        <div class="summary-loading"><span class="spinner"></span>正在提取视频字幕…</div>
+      </template>
+      <div v-else-if="subtitleError && !subtitle" class="error-tip summary-error">{{ subtitleError }}</div>
+      <template v-else-if="subtitle">
+        <div class="summary-head">
+          <h2>字幕全文</h2>
+          <span class="summary-lang">#{{ subtitle.lang }} · {{ subtitle.lines }} 句</span>
+          <button class="btn btn-primary summary-copy" @click="downloadSubtitle">下载 .srt</button>
+        </div>
+        <div class="subtitle-scroll">
+          <div v-for="(c, i) in subtitleCues" :key="i" class="subtitle-line">
+            <span class="subtitle-ts">{{ c.start }}</span>
+            <span class="subtitle-text">{{ c.text }}</span>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <section v-if="mindmapTask || mindmapError" class="card mindmap-card" :class="{ fullscreen: mindmapFullscreen }">
+      <template v-if="mindmapLoading">
+        <div class="summary-head"><h2>知识思维导图</h2></div>
+        <div class="summary-loading">
+          <span class="spinner"></span>AI 正在梳理视频知识结构…
+          <small>首次生成约 10~40 秒；同一视频 1 小时内再次生成秒出</small>
+        </div>
+      </template>
+      <div v-else-if="mindmapError && !mindmap" class="error-tip summary-error">{{ mindmapError }}</div>
+      <template v-else-if="mindmap">
+        <div class="summary-head">
+          <h2>知识思维导图</h2>
+          <span v-if="mindmap.lang" class="summary-lang">#字幕语言 {{ mindmap.lang }}</span>
+          <div class="mindmap-actions">
+            <button class="btn btn-ghost" :disabled="exportingPng" @click="exportMindmapPng">{{ exportingPng ? '导出中…' : '下载高清 PNG' }}</button>
+            <button class="btn btn-ghost" @click="toggleMindmapFullscreen">{{ mindmapFullscreen ? '退出全屏' : '全屏展示' }}</button>
+          </div>
+        </div>
+        <div v-if="mindmapError" class="error-tip summary-error">{{ mindmapError }}</div>
+        <div class="mindmap-view">
+          <svg ref="mindmapSvg"></svg>
+        </div>
+      </template>
+    </section>
+
     <section id="pro" class="pro-banner">
       <h2>Pro 会员 · 把下载体验拉满</h2>
       <p>免费版已覆盖日常下载，Pro 为重度用户准备</p>
       <div class="pro-items">
-        <span class="pro-item">4K 原画下载</span>
-        <span class="pro-item">批量队列</span>
-        <span class="pro-item">字幕翻译</span>
+        <span class="pro-item live">批量下载 · 已上线</span>
+        <span class="pro-item live">字幕下载/阅读 · 已上线</span>
+        <span class="pro-item live">思维导图 · 已上线</span>
         <span class="pro-item live">AI 视频总结 · 已上线</span>
+        <span class="pro-item">无字幕 AI 转写(ASR) · Pro 即将上线</span>
       </div>
-      <span class="pro-note">即将上线 · 敬请期待</span>
+      <span class="pro-note">以上功能当前全部免费 · 无字幕 ASR 转写将作为 Pro 权益</span>
     </section>
 
     <section class="features">
