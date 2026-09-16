@@ -470,3 +470,47 @@ def build_mindmap_markdown(title: str, transcript: str) -> str:
         ]
     )
     return _strip_fence(text)
+
+
+# ---------------------------------------------------------------------------
+# AI 对话追问（第二批 D）：以字幕稿 + 已有总结为上下文的多轮问答（Pro 权益）
+# ---------------------------------------------------------------------------
+
+# 对话上下文字幕稿上限：64K token 内还要留 history 与回复余量，取 2 万字
+CHAT_CONTEXT_CHARS = 20000
+
+CHAT_SYSTEM = (
+    "你是视频内容问答助手。下面给出视频标题、字幕稿（带 [mm:ss] 时间戳，长视频可能经过均匀抽样压缩）"
+    "以及（若已有）该视频的结构化总结。请严格基于这些材料回答用户追问，忠实原意、不编造材料中没有的内容；"
+    "材料不足以回答时明确说明。全部用简体中文，回答简洁有条理，可用 Markdown 列表。"
+)
+
+
+def build_chat_messages(
+    title: str,
+    transcript: str,
+    summary: dict | None,
+    history: list[dict],
+) -> list[dict]:
+    """组装对话消息：system 携带材料（标题+压缩字幕稿+可选总结），后接截断的多轮 history。"""
+    condensed = _condense_transcript(transcript, CHAT_CONTEXT_CHARS)
+    material = f"视频标题：{title}\n字幕稿：\n{condensed}"
+    if summary:
+        material += "\n结构化总结（JSON）：\n" + json.dumps(summary, ensure_ascii=False)
+    messages: list[dict] = [{"role": "system", "content": CHAT_SYSTEM + "\n\n" + material}]
+    for m in history[-12:]:
+        role = m.get("role")
+        content = str(m.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+    return messages
+
+
+def chat_with_context(
+    title: str,
+    transcript: str,
+    summary: dict | None,
+    history: list[dict],
+) -> str:
+    """多轮追问：基于字幕稿+总结上下文，返回助手回复文本。"""
+    return _chat_text(build_chat_messages(title, transcript, summary, history))

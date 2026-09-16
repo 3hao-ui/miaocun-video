@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -615,3 +616,107 @@ def mindmap(req: MindmapRequest):
 
     threading.Thread(target=run_mindmap, args=(task_id, url, title), daemon=True).start()
     return {"task_id": task_id, "cached": False}
+
+
+# ---------------------------------------------------------------------------
+# 第二批 F：付费墙兑换码（无数据库）。config.json 的 pro_codes 即合法兑换码池，
+# 兑换后前端把 code 作为 token 存 localStorage，被门控接口每次校验（license-key 语义）
+# ---------------------------------------------------------------------------
+
+def _read_pro_config() -> dict:
+    cfg = summarizer.CONFIG_FILE
+    if not cfg.is_file():
+        return {}
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def pro_codes() -> list[str]:
+    codes = _read_pro_config().get("pro_codes") or []
+    if isinstance(codes, str):
+        codes = [codes]
+    return [str(c).strip() for c in codes if str(c).strip()]
+
+
+def is_pro_token(token: str | None) -> bool:
+    token = (token or "").strip()
+    return bool(token) and token in pro_codes()
+
+
+class RedeemRequest(BaseModel):
+    code: str
+
+
+@app.post("/api/redeem")
+def redeem(req: RedeemRequest):
+    code = (req.code or "").strip()
+    if not code:
+        raise HTTPException(400, "请输入兑换码")
+    if code not in pro_codes():
+        raise HTTPException(403, "兑换码无效或已停用")
+    return {"pro": True, "token": code}
+
+
+# ---------------------------------------------------------------------------
+# 第二批 D：AI 对话追问（Pro 权益）。多轮、无状态：每次带全量 history，
+# 上下文 = 压缩字幕稿（1h 缓存）+ 已有总结（读 SUMMARY_CACHE，不修改）
+# ---------------------------------------------------------------------------
+
+CHAT_TRANSCRIPT_CACHE: dict[str, tuple[float, str]] = {}  # url -> (时间, 字幕稿)
+CHAT_TRANSCRIPT_TTL = 60 * 60
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    url: str
+    title: str | None = None
+    messages: list[ChatMessage] = []
+    pro_token: str | None = None
+
+
+def _chat_transcript(url: str, workdir_parent: Path) -> str:
+    now = time.time()
+    cached = CHAT_TRANSCRIPT_CACHE.get(url)
+    if cached and now - cached[0] <= CHAT_TRANSCRIPT_TTL:
+        return cached[1]
+    workdir = workdir_parent / f"chat_{uuid.uuid4().hex[:8]}"
+    try:
+        workdir.mkdir(parents=True, exist_ok=True)
+        cues, _lang = summarizer.fetch_subtitles(url, workdir)
+        transcript = summarizer.build_transcript(cues)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    CHAT_TRANSCRIPT_CACHE[url] = (now, transcript)
+    return transcript
+
+
+@app.post("/api/chat")
+def chat(req: ChatRequest):
+    if not is_pro_token(req.pro_token):
+        raise HTTPException(403, "AI 对话追问为 Pro 权益，请先输入兑换码激活")
+    url = normalize_url(req.url.strip())
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    if douyin_fallback.is_douyin_url(url):
+        raise HTTPException(422, "抖音视频没有可提取的字幕，暂不支持 AI 对话")
+    history = [m.model_dump() for m in req.messages]
+    if not history or history[-1].get("role") != "user":
+        raise HTTPException(400, "请至少提供一条用户提问")
+    title = (req.title or "").strip() or "未命名视频"
+
+    with SUMMARIZE_SEM:
+        try:
+            transcript = _chat_transcript(url, TEMP_DIR)
+        except Exception as exc:
+            raise HTTPException(422, f"获取字幕失败：{exc}")
+        cached_summary = SUMMARY_CACHE.get(url)
+        summary = cached_summary[1] if cached_summary else None
+        reply = summarizer.chat_with_context(title, transcript, summary, history)
+    return {"reply": reply}

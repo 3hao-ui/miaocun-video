@@ -55,6 +55,10 @@ async function parse() {
   mindmapError.value = ''
   mindmapFullscreen.value = false
   stopMindmapPolling()
+  chatMessages.value = []
+  chatInput.value = ''
+  chatError.value = ''
+  redeemError.value = ''
   if (mm) {
     mm.destroy()
     mm = null
@@ -506,6 +510,80 @@ function clearBatchDone() {
   batchItems.value = batchItems.value.filter((it) => it.status !== 'done' && it.status !== 'error')
 }
 
+// ---- 付费墙兑换码 + AI 对话追问（第二批，Pro 权益）----
+const PRO_TOKEN_KEY = 'mcv_pro_token'
+const proToken = ref(localStorage.getItem(PRO_TOKEN_KEY) || '')
+const redeemCode = ref('')
+const redeemError = ref('')
+const redeeming = ref(false)
+
+const chatMessages = ref([])
+const chatInput = ref('')
+const chatLoading = ref(false)
+const chatError = ref('')
+
+async function redeem() {
+  const code = redeemCode.value.trim()
+  if (!code) return
+  redeeming.value = true
+  redeemError.value = ''
+  try {
+    const res = await fetch('/api/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || '兑换失败')
+    proToken.value = data.token
+    localStorage.setItem(PRO_TOKEN_KEY, data.token)
+    redeemCode.value = ''
+  } catch (err) {
+    redeemError.value = err.message
+  } finally {
+    redeeming.value = false
+  }
+}
+
+async function sendChat() {
+  const q = chatInput.value.trim()
+  if (!q || !info.value || chatLoading.value) return
+  chatInput.value = ''
+  chatError.value = ''
+  chatMessages.value.push({ role: 'user', content: q })
+  chatLoading.value = true
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: url.value.trim(),
+        title: info.value.title,
+        pro_token: proToken.value,
+        messages: chatMessages.value.map((m) => ({ role: m.role, content: m.content })),
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      if (res.status === 403) {
+        proToken.value = ''
+        localStorage.removeItem(PRO_TOKEN_KEY)
+      }
+      throw new Error(data.detail || '对话失败')
+    }
+    chatMessages.value.push({ role: 'assistant', content: data.reply })
+  } catch (err) {
+    chatError.value = err.message
+  } finally {
+    chatLoading.value = false
+  }
+}
+
+function clearChat() {
+  chatMessages.value = []
+  chatError.value = ''
+}
+
 onUnmounted(() => {
   stopPolling()
   stopSummaryPolling()
@@ -744,6 +822,44 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <section v-if="info" class="card chat-card">
+      <div class="summary-head">
+        <h2>AI 对话追问</h2>
+        <span class="pro-item chat-pro-tag">Pro 权益</span>
+        <button v-if="proToken && chatMessages.length" class="btn btn-ghost summary-copy" @click="clearChat">清空对话</button>
+      </div>
+      <template v-if="!proToken">
+        <p class="chat-lock-tip">AI 对话追问为 Pro 权益：激活后可基于本视频的字幕与总结连续追问，深入任何细节。</p>
+        <div class="redeem-row">
+          <input v-model="redeemCode" class="redeem-input" placeholder="请输入 Pro 兑换码" @keyup.enter="redeem" />
+          <button class="btn btn-primary" :disabled="redeeming || !redeemCode.trim()" @click="redeem">
+            {{ redeeming ? '激活中…' : '激活 Pro' }}
+          </button>
+        </div>
+        <div v-if="redeemError" class="error-tip summary-error">{{ redeemError }}</div>
+      </template>
+      <template v-else>
+        <div class="chat-log">
+          <div v-for="(m, i) in chatMessages" :key="i" class="chat-msg" :class="m.role">
+            <div class="chat-bubble">{{ m.content }}</div>
+          </div>
+          <div v-if="chatLoading" class="chat-msg assistant">
+            <div class="chat-bubble typing">思考中…</div>
+          </div>
+        </div>
+        <div v-if="chatError" class="error-tip summary-error">{{ chatError }}</div>
+        <div class="chat-input-row">
+          <input
+            v-model="chatInput"
+            class="redeem-input"
+            placeholder="就这个视频继续追问，如：视频里如何解决过拟合？"
+            @keyup.enter="sendChat"
+          />
+          <button class="btn btn-primary" :disabled="chatLoading || !chatInput.trim()" @click="sendChat">发送</button>
+        </div>
+      </template>
+    </section>
+
     <section id="pro" class="pro-banner">
       <h2>Pro 会员 · 把下载体验拉满</h2>
       <p>免费版已覆盖日常下载，Pro 为重度用户准备</p>
@@ -752,9 +868,10 @@ onUnmounted(() => {
         <span class="pro-item live">字幕下载/阅读 · 已上线</span>
         <span class="pro-item live">思维导图 · 已上线</span>
         <span class="pro-item live">AI 视频总结 · 已上线</span>
+        <span class="pro-item">AI 对话追问 · Pro</span>
         <span class="pro-item">无字幕 AI 转写(ASR) · Pro 即将上线</span>
       </div>
-      <span class="pro-note">以上功能当前全部免费 · 无字幕 ASR 转写将作为 Pro 权益</span>
+      <span class="pro-note">下载/字幕/总结/思维导图/批量 全免费 · AI 对话追问与未来 ASR 为 Pro 权益（兑换码激活）</span>
     </section>
 
     <section class="features">
