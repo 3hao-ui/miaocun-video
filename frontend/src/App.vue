@@ -415,51 +415,18 @@ function exportTimeout(ms = 20000) {
   return new Promise((_, reject) => setTimeout(() => reject(new Error('导出超时，请点击重试')), ms))
 }
 
-async function exportFullMapPng() {
-  // 不依赖当前缩放/平移视图：克隆 SVG、去掉缩放 transform，
-  // 以内容自然包围盒为 viewBox 离屏渲染，导出完整全图
-  const svg = mindmapSvg.value
-  const g = svg.querySelector('g')
-  if (!g) throw new Error('思维导图尚未渲染完成')
-  const bb = g.getBBox()
-  if (!bb.width || !bb.height) throw new Error('思维导图内容为空')
-  const clone = svg.cloneNode(true)
-  try {
-    clone.querySelector('g').removeAttribute('transform')
-    clone.setAttribute('viewBox', `${bb.x} ${bb.y} ${bb.width} ${bb.height}`)
-    clone.setAttribute('width', String(Math.ceil(bb.width)))
-    clone.setAttribute('height', String(Math.ceil(bb.height)))
-    clone.style.cssText =
-      `position:fixed;left:-100000px;top:0;` +
-      `width:${Math.ceil(bb.width)}px;height:${Math.ceil(bb.height)}px;`
-    document.body.appendChild(clone)
-    const pixelRatio = bb.width > 2400 ? 1.5 : 2.5
-    return await Promise.race([
-      toPng(clone, { pixelRatio, backgroundColor: '#ffffff', skipFonts: true }),
-      exportTimeout(),
-    ])
-  } finally {
-    clone.remove()
-  }
-}
-
 async function exportMindmapPng() {
   if (!mindmapSvg.value) return
   exportingPng.value = true
   mindmapError.value = ''
   try {
-    let dataUrl
-    try {
-      dataUrl = await exportFullMapPng()
-    } catch {
-      // 兜底：回退到当前画布导出，但先 fit 复位并等过渡结束，避免只截到缩放后的局部
-      if (mm) mm.fit()
-      await new Promise((r) => setTimeout(r, 350))
-      dataUrl = await Promise.race([
-        toPng(mindmapSvg.value, { pixelRatio: 2.5, backgroundColor: '#ffffff', skipFonts: true }),
-        exportTimeout(),
-      ])
-    }
+    // 先 fit 复位到"整图适配"并等过渡结束，避免只截到用户缩放/平移后的局部
+    if (mm) mm.fit()
+    await new Promise((r) => setTimeout(r, 350))
+    const dataUrl = await Promise.race([
+      toPng(mindmapSvg.value, { pixelRatio: 3, backgroundColor: '#ffffff', skipFonts: true }),
+      exportTimeout(),
+    ])
     const a = document.createElement('a')
     a.href = dataUrl
     a.download = `${safeName('mindmap')}-思维导图.png`
