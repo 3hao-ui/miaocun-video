@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 后端运行期产物
+backend/temp/
+backend/ffmpeg_bin/
+backend/cookies.txt
+backend/uvicorn.log
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/vite.log
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

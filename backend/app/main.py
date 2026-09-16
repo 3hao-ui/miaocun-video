@@ -1,0 +1,305 @@
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import imageio_ffmpeg
+import yt_dlp
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+TEMP_DIR = BASE_DIR / "temp"
+TEMP_DIR.mkdir(exist_ok=True)
+
+# yt-dlp 只识别 ffmpeg_location 目录下名为 ffmpeg[.exe] 的二进制，
+# 而 imageio-ffmpeg 的文件名带版本后缀，故链接一份标准名字出来。
+FFMPEG_BIN_DIR = BASE_DIR / "ffmpeg_bin"
+FFMPEG_BIN_DIR.mkdir(exist_ok=True)
+_ffmpeg_src = Path(imageio_ffmpeg.get_ffmpeg_exe())
+_ffmpeg_dst = FFMPEG_BIN_DIR / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+if not _ffmpeg_dst.exists():
+    try:
+        os.link(_ffmpeg_src, _ffmpeg_dst)
+    except OSError:
+        shutil.copy2(_ffmpeg_src, _ffmpeg_dst)
+FFMPEG_DIR = str(FFMPEG_BIN_DIR)
+COOKIE_FILE = BASE_DIR / "cookies.txt"
+
+TASK_TTL_SECONDS = 30 * 60
+MAX_CONCURRENT_DOWNLOADS = 2
+
+TASKS: dict[str, dict] = {}
+TASKS_LOCK = threading.Lock()
+DOWNLOAD_SEM = threading.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+
+app = FastAPI(title="万能视频下载")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ParseRequest(BaseModel):
+    url: str
+
+
+class DownloadRequest(BaseModel):
+    url: str
+    quality: str = "best"
+
+
+def base_opts() -> dict:
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "ffmpeg_location": FFMPEG_DIR,
+        "socket_timeout": 20,
+        # 部分平台 CDN 边缘节点偶发 503，靠重试 + 重试间隔兜底
+        "retries": 10,
+        "fragment_retries": 10,
+        "retry_sleep": {"http": 3, "fragment": 3},
+    }
+    if COOKIE_FILE.exists():
+        opts["cookiefile"] = str(COOKIE_FILE)
+    return opts
+
+
+def format_selector(quality: str) -> str:
+    if quality == "audio":
+        return "ba/b"
+    if quality == "best":
+        return "bv*+ba/b"
+    height = int(quality)
+    return f"bv*[height<={height}]+ba/b[height<={height}]/b"
+
+
+def human_size(num: float | None) -> str | None:
+    if not num:
+        return None
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024:
+            return f"{num:.1f}{unit}"
+        num /= 1024
+    return f"{num:.1f}TB"
+
+
+def human_duration(seconds: float | None) -> str | None:
+    if not seconds:
+        return None
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "yt-dlp": yt_dlp.version.__version__}
+
+
+@app.post("/api/parse")
+def parse(req: ParseRequest):
+    url = req.url.strip()
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    opts = base_opts()
+    opts["skip_download"] = True
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        raise HTTPException(422, f"解析失败：{exc}")
+
+    heights: dict[int, dict] = {}
+    direct: list[dict] = []
+    has_audio = False
+    for fmt in info.get("formats") or []:
+        has_video = fmt.get("vcodec") not in (None, "none")
+        has_audio = has_audio or fmt.get("acodec") not in (None, "none")
+        height = fmt.get("height")
+        size = fmt.get("filesize") or fmt.get("filesize_approx")
+        if has_video and fmt.get("acodec") not in (None, "none") and fmt.get("url"):
+            direct.append(
+                {
+                    "height": height or 0,
+                    "label": f"{height}P 直链" if height else "原画直链",
+                    "ext": fmt.get("ext") or "mp4",
+                    "size": size,
+                    "url": fmt["url"],
+                }
+            )
+        if has_video and height:
+            entry = heights.setdefault(
+                height,
+                {"key": str(height), "label": f"{height}P", "height": height, "size": None},
+            )
+            if size and (entry["size"] is None or size > entry["size"]):
+                entry["size"] = size
+    qualities = sorted(heights.values(), key=lambda q: q["height"], reverse=True)
+    for q in qualities:
+        q["size"] = human_size(q["size"])
+    qualities.insert(0, {"key": "best", "label": "最高画质", "height": None, "size": None})
+    if has_audio:
+        qualities.append({"key": "audio", "label": "仅音频 MP3", "height": None, "size": None})
+    direct.sort(key=lambda d: d["height"], reverse=True)
+    if not direct and info.get("url"):
+        direct.append(
+            {
+                "height": 0,
+                "label": "原画直链",
+                "ext": info.get("ext") or "mp4",
+                "size": info.get("filesize"),
+                "url": info["url"],
+            }
+        )
+    for d in direct:
+        d["size"] = human_size(d["size"])
+
+    return {
+        "title": info.get("title") or "未命名视频",
+        "uploader": info.get("uploader") or info.get("channel"),
+        "duration": human_duration(info.get("duration")),
+        "thumbnail": info.get("thumbnail"),
+        "platform": info.get("extractor_key") or info.get("extractor"),
+        "qualities": qualities,
+        "direct": direct,
+    }
+
+
+def run_download(task_id: str, url: str, quality: str) -> None:
+    task = TASKS[task_id]
+    with DOWNLOAD_SEM:
+        task_dir = TEMP_DIR / task_id
+        task_dir.mkdir(exist_ok=True)
+        task["status"] = "downloading"
+
+        def hook(d: dict) -> None:
+            if d["status"] == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                done = d.get("downloaded_bytes") or 0
+                task["percent"] = round(done / total * 100, 1) if total else 0.0
+                task["speed"] = human_size(d.get("speed")) + "/s" if d.get("speed") else None
+                task["eta"] = human_duration(d.get("eta"))
+            elif d["status"] == "finished":
+                task["percent"] = 100.0
+                task["status"] = "merging"
+
+        opts = base_opts()
+        opts.update(
+            {
+                "format": format_selector(quality),
+                "outtmpl": str(task_dir / "%(title).80s.%(ext)s"),
+                "merge_output_format": "mp4",
+                "progress_hooks": [hook],
+                # 并发分片会触发部分平台 CDN 503，串行更稳
+                "concurrent_fragment_downloads": 1,
+            }
+        )
+        if quality == "audio":
+            opts["postprocessors"] = [
+                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
+            ]
+        try:
+            for attempt in (1, 2):
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        ydl.download([url])
+                    break
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    time.sleep(3)
+                    for stale in task_dir.iterdir():
+                        if stale.is_file():
+                            stale.unlink()
+            files = [f for f in task_dir.iterdir() if f.is_file()]
+            if not files:
+                raise RuntimeError("未生成文件")
+            target = max(files, key=lambda f: f.stat().st_size)
+            task.update(
+                status="done",
+                percent=100.0,
+                filename=target.name,
+                size=human_size(target.stat().st_size),
+                finished_at=time.time(),
+            )
+        except Exception as exc:
+            shutil.rmtree(task_dir, ignore_errors=True)
+            task.update(status="error", error=str(exc), finished_at=time.time())
+
+
+@app.post("/api/download")
+def download(req: DownloadRequest):
+    url = req.url.strip()
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    task_id = uuid.uuid4().hex[:12]
+    with TASKS_LOCK:
+        TASKS[task_id] = {
+            "id": task_id,
+            "url": url,
+            "quality": req.quality,
+            "status": "queued",
+            "percent": 0.0,
+            "speed": None,
+            "eta": None,
+            "filename": None,
+            "size": None,
+            "error": None,
+            "created_at": time.time(),
+            "finished_at": None,
+        }
+    threading.Thread(target=run_download, args=(task_id, url, req.quality), daemon=True).start()
+    return {"task_id": task_id}
+
+
+@app.get("/api/tasks/{task_id}")
+def task_status(task_id: str):
+    with TASKS_LOCK:
+        task = TASKS.get(task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在或已过期")
+    return task
+
+
+@app.get("/api/file/{task_id}")
+def task_file(task_id: str):
+    with TASKS_LOCK:
+        task = TASKS.get(task_id)
+    if not task or task["status"] != "done" or not task["filename"]:
+        raise HTTPException(409, "文件尚未准备好")
+    path = TEMP_DIR / task_id / task["filename"]
+    if not path.is_file():
+        raise HTTPException(410, "文件已被清理，请重新下载")
+    return FileResponse(path, filename=task["filename"], media_type="application/octet-stream")
+
+
+def cleanup_loop() -> None:
+    while True:
+        time.sleep(60)
+        now = time.time()
+        with TASKS_LOCK:
+            expired = [
+                tid
+                for tid, t in TASKS.items()
+                if t.get("finished_at") and now - t["finished_at"] > TASK_TTL_SECONDS
+            ]
+            for tid in expired:
+                del TASKS[tid]
+        for tid in expired:
+            shutil.rmtree(TEMP_DIR / tid, ignore_errors=True)
+        for child in TEMP_DIR.iterdir():
+            if child.is_dir() and now - child.stat().st_mtime > TASK_TTL_SECONDS:
+                shutil.rmtree(child, ignore_errors=True)
+
+
+threading.Thread(target=cleanup_loop, daemon=True).start()
