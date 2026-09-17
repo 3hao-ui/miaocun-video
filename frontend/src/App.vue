@@ -773,8 +773,8 @@ function showToast(msg) {
   }, 2600)
 }
 
-function scrollToPricing() {
-  document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' })
+function scrollTo(id) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
 }
 
 function loginPlaceholder() {
@@ -815,7 +815,9 @@ onUnmounted(() => {
       <span class="nav-tag">万能视频下载</span>
     </div>
     <nav class="nav-links">
-      <a href="#pricing" @click.prevent="scrollToPricing">套餐价格</a>
+      <a href="#features" @click.prevent="scrollTo('features')">功能特性</a>
+      <a href="#tutorial" @click.prevent="scrollTo('tutorial')">使用教程</a>
+      <a href="#pricing" @click.prevent="scrollTo('pricing')">套餐价格</a>
     </nav>
     <div class="nav-right">
       <button v-if="isLocalhost" class="ops-gear" @click="openOps" title="运营者工具（仅本机可见）" aria-label="运营者工具">
@@ -824,12 +826,15 @@ onUnmounted(() => {
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       </button>
-      <button class="vip-pill" @click="scrollToPricing">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2 2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z" /></svg>
-        VIP
+      <button class="vip-pill" @click="scrollTo('pricing')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z" /></svg>
+        开通 VIP
       </button>
       <div class="account">
-        <button v-if="!accountUi.loggedIn" class="login-btn" @click="loginPlaceholder">登录</button>
+        <template v-if="!accountUi.loggedIn">
+          <button class="nav-login" @click="loginPlaceholder">登录</button>
+          <button class="nav-register" @click="loginPlaceholder">免费注册</button>
+        </template>
         <template v-else>
           <button class="avatar" @click="accountMenu = !accountMenu">{{ accountUi.initial }}</button>
           <div v-if="accountMenu" class="account-menu">
@@ -1089,6 +1094,70 @@ onUnmounted(() => {
               </div>
             </template>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="features">
+      <h2>为什么选择 <span class="accent">秒存视频</span> 视频下载器</h2>
+      <p>简单、快速、强大的在线视频下载体验，支持 AI 智能总结</p>
+      <div class="feature-grid">
+        <div class="feature-card">
+          <span class="feature-icon ic-blue">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>
+          </span>
+          <h3>支持 1800+ 平台</h3>
+          <p>YouTube、Bilibili、抖音、TikTok、Twitter、Instagram 等全球主流平台</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon ic-yellow">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" /></svg>
+          </span>
+          <h3>极速解析下载</h3>
+          <p>智能解析视频链接，自动匹配最优下载方式，速度先人一步</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon ic-green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
+          </span>
+          <h3>手机也能用</h3>
+          <p>完美适配手机浏览器，随时随地，想下就下，无需安装任何 App</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon ic-purple">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m10 9 5 3-5 3V9z" /></svg>
+          </span>
+          <h3>多种清晰度</h3>
+          <p>支持从 360p 到 4K 多种清晰度选择，满足不同场景需求</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon ic-pink">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="7" width="14" height="12" rx="2" /><path d="M12 7V4" /><circle cx="12" cy="3" r="1" /><path d="M9 12h.01" /><path d="M15 12h.01" /><path d="M9 16h6" /></svg>
+          </span>
+          <h3>AI 视频总结</h3>
+          <p>AI 智能分析视频内容，一键生成摘要、思维导图，还能针对视频提问</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tutorial" class="tutorial">
+      <h2>使用教程</h2>
+      <p>三步完成视频下载，无需安装任何软件</p>
+      <div class="tutorial-steps">
+        <div class="tut-step">
+          <span class="tut-num">1</span>
+          <h4>粘贴链接</h4>
+          <p>复制任意平台视频分享链接，粘贴到首页输入框</p>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">2</span>
+          <h4>选择清晰度</h4>
+          <p>解析后从 360P 到 4K 自由挑选，也可仅音频 MP3</p>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">3</span>
+          <h4>保存到本地</h4>
+          <p>点击立即下载，完成后一键存到你的设备</p>
         </div>
       </div>
     </section>

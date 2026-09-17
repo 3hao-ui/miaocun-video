@@ -89,36 +89,53 @@ body {
 .vip-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 16px;
+  gap: 6px;
+  padding: 8px 18px;
   border: none;
   border-radius: 9999px;
   cursor: pointer;
-  color: #fff;
+  color: var(--primary);
   font-size: 13px;
   font-weight: 700;
-  background: linear-gradient(120deg, #f59e0b, #f97316);
-  box-shadow: 0 4px 12px -4px rgba(249, 115, 22, 0.5);
+  background: #e8efff;
+  transition: background 0.15s ease;
+}
+
+.vip-pill:hover {
+  background: #dbe7ff;
 }
 
 .account {
   position: relative;
 }
 
-.login-btn {
-  padding: 7px 18px;
-  border-radius: 9999px;
-  border: 1px solid var(--ring);
-  background: #fff;
-  color: var(--ink);
-  font-size: 13px;
+.nav-login {
+  border: none;
+  background: none;
+  color: var(--sub);
+  font-size: 14px;
   font-weight: 600;
+  cursor: pointer;
+  padding: 6px 4px;
+}
+
+.nav-login:hover {
+  color: var(--ink);
+}
+
+.nav-register {
+  padding: 8px 20px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.login-btn:hover {
-  border-color: var(--primary);
-  color: var(--primary);
+.nav-register:hover {
+  background: var(--primary-dark);
 }
 
 .avatar {
@@ -499,6 +516,138 @@ body {
   font-weight: 700;
 }
 
+.features {
+  margin-top: 64px;
+  padding-top: 48px;
+  background: #fbfcfe;
+  text-align: center;
+}
+
+.features h2,
+.tutorial h2 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 900;
+}
+
+.features h2 .accent {
+  color: var(--primary);
+}
+
+.features > p,
+.tutorial > p {
+  margin: 12px auto 0;
+  max-width: 520px;
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 36px;
+  text-align: left;
+}
+
+.feature-card {
+  padding: 24px 20px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+.feature-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.ic-blue {
+  background: #e8f1ff;
+  color: #2f80ff;
+}
+
+.ic-yellow {
+  background: #fef6e0;
+  color: #f59e0b;
+}
+
+.ic-green {
+  background: #e7f8ee;
+  color: #22c55e;
+}
+
+.ic-purple {
+  background: #f1ecfe;
+  color: #8b5cf6;
+}
+
+.ic-pink {
+  background: #fdeef3;
+  color: #f472b6;
+}
+
+.feature-card h3 {
+  margin: 14px 0 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.feature-card p {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.tutorial {
+  margin-top: 24px;
+  padding-top: 48px;
+  text-align: center;
+}
+
+.tutorial-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 36px;
+}
+
+.tut-step {
+  padding: 26px 22px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+.tut-num {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.tut-step h4 {
+  margin: 12px 0 6px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.tut-step p {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 .pricing {
   margin-top: 56px;
   text-align: center;
@@ -713,6 +862,11 @@ body {
   }
 
   .pricing-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .feature-grid,
+  .tutorial-steps {
     grid-template-columns: 1fr;
   }
 }
@@ -1236,6 +1390,12 @@ body {
   .panel-body {
     max-height: none;
     min-height: 0;
+  }
+}
+
+@media (max-width: 900px) and (min-width: 641px) {
+  .feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
