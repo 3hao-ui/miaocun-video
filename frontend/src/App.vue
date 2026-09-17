@@ -759,6 +759,7 @@ const authPassword = ref('')
 const authError = ref('')
 const authBusy = ref(false)
 const paying = ref(false)
+const showVipBanner = ref(false) // 仅支付回跳后短暂展示，非常驻
 const toast = ref('')
 let toastTimer = null
 
@@ -921,6 +922,10 @@ onMounted(async () => {
       await new Promise((r) => setTimeout(r, 1500))
     }
     showToast(isVip.value ? 'VIP 开通成功，已激活全部高级功能！' : '支付已完成，VIP 状态同步中，请稍后刷新页面')
+    if (isVip.value) {
+      showVipBanner.value = true
+      setTimeout(() => (showVipBanner.value = false), 6000) // 短暂祝贺后自动收起，避免常驻遮挡
+    }
     cleanPaymentQuery()
   } else if (params.get('vip_canceled')) {
     showToast('已取消支付')
@@ -990,7 +995,7 @@ onUnmounted(() => {
 
   <main class="main">
     <section class="hero">
-      <div v-if="isVip" class="vip-banner">
+      <div v-if="showVipBanner" class="vip-banner">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="m8.5 12.5 2.5 2.5 5-5.5" /></svg>
         VIP 开通成功！已为你激活全部高级功能
       </div>
