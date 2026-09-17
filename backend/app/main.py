@@ -503,8 +503,9 @@ def summarize(req: SummarizeRequest, request: Request):
     cached = SUMMARY_CACHE.get(url)
     cache_hit = bool(cached and time.time() - cached[0] <= SUMMARY_CACHE_TTL)
 
-    # 免费用户按日限次；命中缓存不消耗额度，故仅未命中时预扣（VIP 无限）
-    if not cache_hit and not vip:
+    # 免费用户按日限次：每次总结都计一次（含命中缓存的秒出），
+    # 否则可借 1h 缓存对同一视频无限免费总结；预扣额度，任务失败时 run_summarize 退还（VIP 无限）
+    if not vip:
         used = db.get_usage(user["id"], "summary")
         if used >= settings.FREE_SUMMARY_PER_DAY:
             raise HTTPException(
