@@ -754,6 +754,41 @@ async function verifyCookies() {
   }
 }
 
+// ---- 账号 / VIP 占位（支付=登录账号，后端后到；本轮纯 UI）----
+const accountUi = ref({ loggedIn: false, email: '', vipUntil: '', vipActive: false, initial: '' })
+const accountMenu = ref(false)
+const toast = ref('')
+let toastTimer = null
+
+const trySamples = [
+  { label: 'Bilibili', url: 'https://www.bilibili.com/video/BV1mAAmzqEfP' },
+  { label: '通用 MP4', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
+]
+
+function showToast(msg) {
+  toast.value = msg
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toast.value = ''
+  }, 2600)
+}
+
+function scrollToPricing() {
+  document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+function loginPlaceholder() {
+  showToast('账号与支付系统即将上线，敬请期待')
+}
+
+function logoutPlaceholder() {
+  accountMenu.value = false
+}
+
+function buyPlaceholder() {
+  showToast('支付功能即将上线；当前可先在 AI 对话页签用兑换码激活 Pro')
+}
+
 onUnmounted(() => {
   stopPolling()
   stopSummaryPolling()
@@ -769,40 +804,66 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="header">
-    <div class="brand">
-      <span class="brand-logo">
+  <header class="navbar">
+    <div class="nav-left">
+      <span class="nav-logo">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M4 21h16" />
         </svg>
       </span>
-      秒存视频
+      <span class="nav-name">秒存视频</span>
+      <span class="nav-tag">万能视频下载</span>
     </div>
-    <div class="header-actions">
+    <nav class="nav-links">
+      <a href="#pricing" @click.prevent="scrollToPricing">套餐价格</a>
+    </nav>
+    <div class="nav-right">
       <button v-if="isLocalhost" class="ops-gear" @click="openOps" title="运营者工具（仅本机可见）" aria-label="运营者工具">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3" />
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       </button>
-      <button class="pro-pill" onclick="document.getElementById('pro').scrollIntoView({ behavior: 'smooth' })">
-        Pro 会员
+      <button class="vip-pill" @click="scrollToPricing">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2 2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z" /></svg>
+        VIP
       </button>
+      <div class="account">
+        <button v-if="!accountUi.loggedIn" class="login-btn" @click="loginPlaceholder">登录</button>
+        <template v-else>
+          <button class="avatar" @click="accountMenu = !accountMenu">{{ accountUi.initial }}</button>
+          <div v-if="accountMenu" class="account-menu">
+            <div class="account-email">{{ accountUi.email }}</div>
+            <div class="account-vip">VIP 会员 · 到期 {{ accountUi.vipUntil }}</div>
+            <button class="account-logout" @click="logoutPlaceholder">退出登录</button>
+          </div>
+        </template>
+      </div>
     </div>
   </header>
 
   <main class="main">
     <section class="hero">
+      <div v-if="accountUi.vipActive" class="vip-banner">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="m8.5 12.5 2.5 2.5 5-5.5" /></svg>
+        VIP 开通成功！已为你激活全部高级功能
+      </div>
+      <div class="hero-platform"><span class="dot"></span>支持 1800+ 平台，永久免费使用</div>
       <h1>全网视频，<span class="accent">一键秒存</span></h1>
-      <p>粘贴链接，自动识别 B站 / YouTube / 抖音 / 微博 / 推特 等 1000+ 平台，高清无水印保存到本地，手机浏览器也能用</p>
+      <p>粘贴链接，自动识别 B站 / YouTube / 抖音 / 微博 / 推特 等 1000+ 平台，高清无水印保存到本地，还能 AI 总结视频内容</p>
       <form class="parse-form" @submit.prevent="parse">
-        <input v-model="url" placeholder="粘贴视频链接，如 https://www.bilibili.com/video/BV…" />
-        <button class="btn btn-primary" type="submit" :disabled="parsing">
-          {{ parsing ? '解析中…' : '解析下载' }}
+        <span class="parse-icon">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></svg>
+        </span>
+        <input v-model="url" placeholder="https://www.bilibili.com/video/BV… 粘贴视频链接" />
+        <button class="parse-btn" type="submit" :disabled="parsing">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+          {{ parsing ? '解析中…' : '解析视频' }}
         </button>
       </form>
-      <div class="hero-tags">
-        <span>#免安装</span><span>#无水印</span><span>#最高4K</span><span>#手机可用</span><span>#AI总结</span><span>#字幕下载</span><span>#思维导图</span><span>#批量下载</span>
+      <div class="hero-try">
+        <span>试试：</span>
+        <button v-for="s in trySamples" :key="s.label" type="button" @click="url = s.url">{{ s.label }}</button>
       </div>
       <div v-if="errorMsg" class="error-tip">{{ errorMsg }}</div>
       <div class="hero-batch">
@@ -1032,53 +1093,38 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <section id="pro" class="pro-banner">
-      <h2>Pro 会员 · 把下载体验拉满</h2>
-      <p>免费版已覆盖日常下载，Pro 为重度用户准备</p>
-      <div class="pro-items">
-        <span class="pro-item live">批量下载 · 已上线</span>
-        <span class="pro-item live">字幕下载/阅读 · 已上线</span>
-        <span class="pro-item live">思维导图 · 已上线</span>
-        <span class="pro-item live">AI 视频总结 · 已上线</span>
-        <span class="pro-item">AI 对话追问 · Pro</span>
-        <span class="pro-item">无字幕 AI 转写(ASR) · Pro 即将上线</span>
-      </div>
-      <span class="pro-note">下载/字幕/总结/思维导图/批量 全免费 · AI 对话追问与未来 ASR 为 Pro 权益（兑换码激活）</span>
-    </section>
-
-    <section class="features">
-      <div class="card feature">
-        <span class="feature-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" /></svg>
-        </span>
-        <h3>极速解析</h3>
-        <p>内置 yt-dlp 下载内核，秒级解析出视频信息与全部可用清晰度</p>
-      </div>
-      <div class="card feature">
-        <span class="feature-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m10 9 5 3-5 3V9z" /></svg>
-        </span>
-        <h3>高清无水印</h3>
-        <p>直取平台原始片源，最高 4K 原画，音视频自动合并为 MP4</p>
-      </div>
-      <div class="card feature">
-        <span class="feature-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
-        </span>
-        <h3>随处可用</h3>
-        <p>纯网页操作无需安装 App，手机、平板、电脑浏览器打开即用</p>
+    <section id="pricing" class="pricing">
+      <h2>选择适合你的视频下载方案</h2>
+      <p>免费版满足日常视频下载需求，VIP 解锁无限 AI 视频总结等全部高级功能</p>
+      <div class="pricing-cards">
+        <div class="price-card free">
+          <h3>免费版</h3>
+          <p class="price-sub">满足基础下载需求</p>
+          <div class="price"><span>¥0</span><small>/永久</small></div>
+          <ul class="price-list">
+            <li><i class="ck free-ck">✓</i>无限次视频下载</li>
+            <li><i class="ck free-ck">✓</i>支持 1800+ 平台</li>
+            <li><i class="ck free-ck">✓</i>基础视频信息解析</li>
+            <li><i class="ck free-ck">✓</i>每日 3 次 AI 视频总结</li>
+          </ul>
+          <button class="price-btn current" disabled>当前方案</button>
+        </div>
+        <div class="price-card vip">
+          <span class="price-badge">🔥 推荐</span>
+          <h3>VIP 高级版</h3>
+          <p class="price-sub">解锁全部功能，无限制使用</p>
+          <div class="price"><span>¥9.9</span><small>/月</small><em>限时优惠</em></div>
+          <ul class="price-list">
+            <li><i class="ck vip-ck">✓</i>无限次 AI 视频总结</li>
+            <li><i class="ck vip-ck">✓</i>AI 思维导图生成</li>
+            <li><i class="ck vip-ck">✓</i>AI 视频问答</li>
+            <li><i class="ck vip-ck">✓</i>字幕下载与导出</li>
+            <li><i class="ck vip-ck">✓</i>专属客服优先支持</li>
+          </ul>
+          <button class="price-btn buy" @click="buyPlaceholder">开通 VIP</button>
+        </div>
       </div>
     </section>
-
-    <section class="steps">
-      <div class="card step"><span class="step-num">1</span><h4>粘贴链接</h4><p>复制任意平台视频分享链接</p></div>
-      <div class="card step"><span class="step-num">2</span><h4>选择清晰度</h4><p>从 360P 到 4K 自由挑选</p></div>
-      <div class="card step"><span class="step-num">3</span><h4>保存到本地</h4><p>下载完成后一键存到设备</p></div>
-    </section>
-
-    <footer class="footer">
-      基于开源项目 yt-dlp 构建 · 请仅下载您有权保存的内容，尊重创作者版权
-    </footer>
   </main>
 
   <div v-if="opsOpen" class="ops-overlay" @click.self="closeOps">
@@ -1150,4 +1196,6 @@ onUnmounted(() => {
       <div v-if="cookieError || verifyError" class="error-tip summary-error">{{ cookieError || verifyError }}</div>
     </div>
   </div>
+
+  <div v-if="toast" class="toast">{{ toast }}</div>
 </template>
