@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Transformer } from 'markmap-lib'
 import { Markmap, loadCSS, loadJS } from 'markmap-view'
 import { toPng } from 'html-to-image'
@@ -63,7 +63,6 @@ async function parse() {
   chatMessages.value = []
   chatInput.value = ''
   chatError.value = ''
-  redeemError.value = ''
   activeTab.value = 'summary'
   if (mm) {
     mm.destroy()
@@ -80,7 +79,7 @@ async function parse() {
     if (!res.ok) throw new Error(data.detail || '解析失败')
     info.value = data
     quality.value = data.qualities[0]?.key || 'best'
-    if (data.has_subtitle) startSummarize()
+    if (data.has_subtitle && !summaryLock.value) startSummarize()
   } catch (err) {
     errorMsg.value = err.message
   } finally {
@@ -154,6 +153,14 @@ function stopSummaryPolling() {
 
 async function startSummarize() {
   if (!info.value) return
+  if (!loggedIn.value) {
+    openAuth('login')
+    return
+  }
+  if (summaryLock.value === 'quota') {
+    await loadMe()
+    return
+  }
   summaryError.value = ''
   summary.value = null
   destroySummaryMarkdown()
@@ -162,11 +169,22 @@ async function startSummarize() {
   try {
     const res = await fetch('/api/summarize', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({ url: url.value.trim(), title: info.value.title }),
     })
     const data = await res.json()
+    if (res.status === 401) {
+      setToken('')
+      me.value = null
+      openAuth('login')
+      throw new Error(data.detail || '请先登录')
+    }
+    if (res.status === 429) {
+      await loadMe() // 刷新额度 → summaryLock 变为 'quota'，面板显示开通 VIP 引导
+      return
+    }
     if (!res.ok) throw new Error(data.detail || '创建总结任务失败')
+    if (data.remaining !== undefined && me.value) me.value.summary_remaining = data.remaining
     summaryTask.value = { id: data.task_id, status: 'queued' }
     stopSummaryPolling()
     summaryTimer = setInterval(pollSummaryTask, 800)
@@ -550,44 +568,19 @@ function clearBatchDone() {
   batchItems.value = batchItems.value.filter((it) => it.status !== 'done' && it.status !== 'error')
 }
 
-// ---- 付费墙兑换码 + AI 对话追问（第二批，Pro 权益）----
-const PRO_TOKEN_KEY = 'mcv_pro_token'
-const proToken = ref(localStorage.getItem(PRO_TOKEN_KEY) || '')
-const redeemCode = ref('')
-const redeemError = ref('')
-const redeeming = ref(false)
-
+// ---- AI 对话追问（迭代六：VIP 权益，账号门控；兑换码已下线）----
 const chatMessages = ref([])
 const chatInput = ref('')
 const chatLoading = ref(false)
 const chatError = ref('')
 
-async function redeem() {
-  const code = redeemCode.value.trim()
-  if (!code) return
-  redeeming.value = true
-  redeemError.value = ''
-  try {
-    const res = await fetch('/api/redeem', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.detail || '兑换失败')
-    proToken.value = data.token
-    localStorage.setItem(PRO_TOKEN_KEY, data.token)
-    redeemCode.value = ''
-  } catch (err) {
-    redeemError.value = err.message
-  } finally {
-    redeeming.value = false
-  }
-}
-
 async function sendChat() {
   const q = chatInput.value.trim()
   if (!q || !info.value || chatLoading.value) return
+  if (!isVip.value) {
+    openAuth('login')
+    return
+  }
   chatInput.value = ''
   chatError.value = ''
   chatMessages.value.push({ role: 'user', content: q })
@@ -595,19 +588,19 @@ async function sendChat() {
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({
         url: url.value.trim(),
         title: info.value.title,
-        pro_token: proToken.value,
         messages: chatMessages.value.map((m) => ({ role: m.role, content: m.content })),
       }),
     })
     const data = await res.json()
     if (!res.ok) {
-      if (res.status === 403) {
-        proToken.value = ''
-        localStorage.removeItem(PRO_TOKEN_KEY)
+      if (res.status === 401) {
+        setToken('')
+        me.value = null
+        openAuth('login')
       }
       throw new Error(data.detail || '对话失败')
     }
@@ -754,9 +747,18 @@ async function verifyCookies() {
   }
 }
 
-// ---- 账号 / VIP 占位（支付=登录账号，后端后到；本轮纯 UI）----
-const accountUi = ref({ loggedIn: false, email: '', vipUntil: '', vipActive: false, initial: '' })
+// ---- 账号 / VIP / 支付（迭代六：真实 JWT 账号 + Stripe 一次性支付）----
+const TOKEN_KEY = 'mcv_token'
+const authToken = ref(localStorage.getItem(TOKEN_KEY) || '')
+const me = ref(null) // {logged_in, user, vip, summary_remaining, free_summary_per_day}
 const accountMenu = ref(false)
+const authModal = ref(false)
+const authMode = ref('login') // 'login' | 'register'
+const authEmail = ref('')
+const authPassword = ref('')
+const authError = ref('')
+const authBusy = ref(false)
+const paying = ref(false)
 const toast = ref('')
 let toastTimer = null
 
@@ -764,6 +766,26 @@ const trySamples = [
   { label: 'Bilibili', url: 'https://www.bilibili.com/video/BV1mAAmzqEfP' },
   { label: '通用 MP4', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
 ]
+
+const loggedIn = computed(() => !!me.value && me.value.logged_in)
+const isVip = computed(() => !!me.value && me.value.vip)
+const accountEmail = computed(() => (me.value && me.value.user && me.value.user.email) || '')
+const accountInitial = computed(() => (accountEmail.value[0] || 'U').toUpperCase())
+const summaryRemaining = computed(() => (me.value ? me.value.summary_remaining : null))
+const freePerDay = computed(() => (me.value ? me.value.free_summary_per_day : 3))
+const vipUntilText = computed(() => {
+  const exp = me.value && me.value.user && me.value.user.vip_expires_at
+  if (!exp) return ''
+  const d = new Date(exp * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+})
+// AI 总结锁定原因：null=可用，'login'=未登录，'quota'=今日免费额度用尽
+const summaryLock = computed(() => {
+  if (!loggedIn.value) return 'login'
+  if (!isVip.value && summaryRemaining.value === 0) return 'quota'
+  return null
+})
 
 function showToast(msg) {
   toast.value = msg
@@ -777,17 +799,134 @@ function scrollTo(id) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
 }
 
-function loginPlaceholder() {
-  showToast('账号与支付系统即将上线，敬请期待')
+function setToken(tok) {
+  authToken.value = tok || ''
+  if (tok) localStorage.setItem(TOKEN_KEY, tok)
+  else localStorage.removeItem(TOKEN_KEY)
 }
 
-function logoutPlaceholder() {
+function authHeaders(json = true) {
+  const h = {}
+  if (json) h['Content-Type'] = 'application/json'
+  if (authToken.value) h['Authorization'] = `Bearer ${authToken.value}`
+  return h
+}
+
+async function loadMe() {
+  if (!authToken.value) {
+    me.value = null
+    return
+  }
+  try {
+    const res = await fetch('/api/me', { headers: authHeaders(false) })
+    if (res.status === 401) {
+      setToken('')
+      me.value = null
+      return
+    }
+    const data = await res.json()
+    me.value = data.logged_in ? data : null
+    if (!data.logged_in) setToken('')
+  } catch {
+    /* 网络抖动，保持现状 */
+  }
+}
+
+function openAuth(mode = 'login') {
+  authMode.value = mode
+  authError.value = ''
+  authPassword.value = ''
+  authModal.value = true
+}
+
+function closeAuth() {
+  authModal.value = false
+}
+
+function switchAuthMode(mode) {
+  authMode.value = mode
+  authError.value = ''
+}
+
+async function submitAuth() {
+  const email = authEmail.value.trim()
+  const password = authPassword.value
+  if (!email || !password) {
+    authError.value = '请输入邮箱和密码'
+    return
+  }
+  authBusy.value = true
+  authError.value = ''
+  try {
+    const res = await fetch(authMode.value === 'register' ? '/api/register' : '/api/login', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ email, password }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || (authMode.value === 'register' ? '注册失败' : '登录失败'))
+    setToken(data.token)
+    authModal.value = false
+    authPassword.value = ''
+    showToast(authMode.value === 'register' ? '注册成功，已自动登录' : '登录成功')
+    await loadMe()
+  } catch (err) {
+    authError.value = err.message
+  } finally {
+    authBusy.value = false
+  }
+}
+
+function logout() {
+  setToken('')
+  me.value = null
   accountMenu.value = false
+  showToast('已退出登录')
 }
 
-function buyPlaceholder() {
-  showToast('支付功能即将上线；当前可先在 AI 对话页签用兑换码激活 Pro')
+async function buyVip() {
+  accountMenu.value = false
+  if (!loggedIn.value) {
+    openAuth('login')
+    showToast('请先登录后再开通 VIP')
+    return
+  }
+  paying.value = true
+  try {
+    const res = await fetch('/api/checkout', { method: 'POST', headers: authHeaders(false) })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.detail || '创建支付会话失败')
+    window.location.href = data.url // 跳转 Stripe 托管支付页
+  } catch (err) {
+    showToast(err.message)
+    paying.value = false
+  }
 }
+
+function cleanPaymentQuery() {
+  const u = new URL(location.href)
+  u.searchParams.delete('vip_success')
+  u.searchParams.delete('vip_canceled')
+  history.replaceState({}, '', u)
+}
+
+onMounted(async () => {
+  await loadMe()
+  const params = new URLSearchParams(location.search)
+  if (params.get('vip_success')) {
+    // webhook 可能略延迟，轮询 /api/me 直到 VIP 生效（最多 ~15s）
+    for (let i = 0; i < 10 && !isVip.value; i++) {
+      await loadMe()
+      if (isVip.value) break
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+    showToast(isVip.value ? 'VIP 开通成功，已激活全部高级功能！' : '支付已完成，VIP 状态同步中，请稍后刷新页面')
+    cleanPaymentQuery()
+  } else if (params.get('vip_canceled')) {
+    showToast('已取消支付')
+    cleanPaymentQuery()
+  }
+})
 
 onUnmounted(() => {
   stopPolling()
@@ -831,16 +970,18 @@ onUnmounted(() => {
         <span class="vip-text">开通 VIP</span>
       </button>
       <div class="account">
-        <template v-if="!accountUi.loggedIn">
-          <button class="nav-login" @click="loginPlaceholder">登录</button>
-          <button class="nav-register" @click="loginPlaceholder">免费注册</button>
+        <template v-if="!loggedIn">
+          <button class="nav-login" @click="openAuth('login')">登录</button>
+          <button class="nav-register" @click="openAuth('register')">免费注册</button>
         </template>
         <template v-else>
-          <button class="avatar" @click="accountMenu = !accountMenu">{{ accountUi.initial }}</button>
+          <button class="avatar" @click="accountMenu = !accountMenu">{{ accountInitial }}</button>
           <div v-if="accountMenu" class="account-menu">
-            <div class="account-email">{{ accountUi.email }}</div>
-            <div class="account-vip">VIP 会员 · 到期 {{ accountUi.vipUntil }}</div>
-            <button class="account-logout" @click="logoutPlaceholder">退出登录</button>
+            <div class="account-email">{{ accountEmail }}</div>
+            <div v-if="isVip" class="account-vip">VIP 会员 · 到期 {{ vipUntilText }}</div>
+            <div v-else class="account-vip">免费用户 · 今日 AI 总结剩余 {{ summaryRemaining }} 次</div>
+            <button v-if="!isVip" class="account-upgrade" @click="buyVip">开通 VIP · 无限 AI 总结</button>
+            <button class="account-logout" @click="logout">退出登录</button>
           </div>
         </template>
       </div>
@@ -849,7 +990,7 @@ onUnmounted(() => {
 
   <main class="main">
     <section class="hero">
-      <div v-if="accountUi.vipActive" class="vip-banner">
+      <div v-if="isVip" class="vip-banner">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="m8.5 12.5 2.5 2.5 5-5.5" /></svg>
         VIP 开通成功！已为你激活全部高级功能
       </div>
@@ -997,9 +1138,19 @@ onUnmounted(() => {
               </div>
               <div ref="mdViewerEl" class="md-viewer"></div>
             </template>
+            <div v-else-if="summaryLock" class="tab-empty summary-lock">
+              <template v-if="summaryLock === 'login'">
+                <p>AI 视频总结需登录后使用（免费用户每日 {{ freePerDay }} 次，VIP 无限次）</p>
+                <button class="btn btn-primary" @click="openAuth('login')">登录 / 注册</button>
+              </template>
+              <template v-else>
+                <p>今日免费 AI 总结额度（{{ freePerDay }} 次）已用完</p>
+                <button class="btn btn-primary" :disabled="paying" @click="buyVip">{{ paying ? '跳转中…' : '开通 VIP · 无限次总结' }}</button>
+              </template>
+            </div>
             <div v-else class="tab-empty">
               <p v-if="info.has_subtitle">解析完成后已自动开始 AI 总结；如未开始请点击右上角「重新总结」</p>
-              <p v-else>该视频未检测到字幕，暂无法生成 AI 总结；无字幕 AI 转写（ASR）为 Pro 即将上线权益</p>
+              <p v-else>该视频未检测到字幕，暂无法生成 AI 总结</p>
             </div>
           </div>
 
@@ -1060,18 +1211,15 @@ onUnmounted(() => {
           <div v-show="activeTab === 'chat'" class="tab-pane">
             <div class="summary-head">
               <h2>AI 对话追问</h2>
-              <span class="pro-item chat-pro-tag">Pro 权益</span>
-              <button v-if="proToken && chatMessages.length" class="btn btn-ghost summary-copy" @click="clearChat">清空对话</button>
+              <span class="pro-item chat-pro-tag">VIP 权益</span>
+              <button v-if="isVip && chatMessages.length" class="btn btn-ghost summary-copy" @click="clearChat">清空对话</button>
             </div>
-            <template v-if="!proToken">
-              <p class="chat-lock-tip">AI 对话追问为 Pro 权益：激活后可基于本视频的字幕与总结连续追问，深入任何细节。</p>
+            <template v-if="!isVip">
+              <p class="chat-lock-tip">AI 对话追问为 VIP 权益：开通后可基于本视频的字幕与总结连续追问，深入任何细节。</p>
               <div class="redeem-row">
-                <input v-model="redeemCode" class="redeem-input" placeholder="请输入 Pro 兑换码" @keyup.enter="redeem" />
-                <button class="btn btn-primary" :disabled="redeeming || !redeemCode.trim()" @click="redeem">
-                  {{ redeeming ? '激活中…' : '激活 Pro' }}
-                </button>
+                <button v-if="!loggedIn" class="btn btn-primary" @click="openAuth('login')">登录后开通 VIP</button>
+                <button v-else class="btn btn-primary" :disabled="paying" @click="buyVip">{{ paying ? '跳转中…' : '开通 VIP · ¥9.9/月' }}</button>
               </div>
-              <div v-if="redeemError" class="error-tip summary-error">{{ redeemError }}</div>
             </template>
             <template v-else>
               <div class="chat-log">
@@ -1173,7 +1321,8 @@ onUnmounted(() => {
           <ul class="price-list">
             <li><i class="ck free-ck">✓</i>无限次视频下载</li>
             <li><i class="ck free-ck">✓</i>支持 1800+ 平台</li>
-            <li><i class="ck free-ck">✓</i>基础视频信息解析</li>
+            <li><i class="ck free-ck">✓</i>字幕下载与导出</li>
+            <li><i class="ck free-ck">✓</i>AI 思维导图生成</li>
             <li><i class="ck free-ck">✓</i>每日 3 次 AI 视频总结</li>
           </ul>
           <button class="price-btn current" disabled>当前方案</button>
@@ -1185,12 +1334,12 @@ onUnmounted(() => {
           <div class="price"><span>¥9.9</span><small>/月</small><em>限时优惠</em></div>
           <ul class="price-list">
             <li><i class="ck vip-ck">✓</i>无限次 AI 视频总结</li>
-            <li><i class="ck vip-ck">✓</i>AI 思维导图生成</li>
-            <li><i class="ck vip-ck">✓</i>AI 视频问答</li>
-            <li><i class="ck vip-ck">✓</i>字幕下载与导出</li>
+            <li><i class="ck vip-ck">✓</i>AI 视频问答（对话追问）</li>
+            <li><i class="ck vip-ck">✓</i>含免费版全部功能</li>
+            <li><i class="ck vip-ck">✓</i>字幕下载 / 思维导图不限量</li>
             <li><i class="ck vip-ck">✓</i>专属客服优先支持</li>
           </ul>
-          <button class="price-btn buy" @click="buyPlaceholder">开通 VIP</button>
+          <button class="price-btn buy" :disabled="paying" @click="buyVip">{{ isVip ? '续费 VIP' : (paying ? '跳转中…' : '开通 VIP') }}</button>
         </div>
       </div>
     </section>
@@ -1263,6 +1412,37 @@ onUnmounted(() => {
 
       <div v-if="cookieMsg" class="ops-msg">{{ cookieMsg }}</div>
       <div v-if="cookieError || verifyError" class="error-tip summary-error">{{ cookieError || verifyError }}</div>
+    </div>
+  </div>
+
+  <div v-if="authModal" class="ops-overlay" @click.self="closeAuth">
+    <div class="ops-modal card auth-modal">
+      <div class="ops-head">
+        <h3>{{ authMode === 'register' ? '注册账号' : '登录账号' }}</h3>
+        <button class="ops-close" @click="closeAuth" aria-label="关闭">×</button>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" :class="{ active: authMode === 'login' }" @click="switchAuthMode('login')">登录</button>
+        <button type="button" :class="{ active: authMode === 'register' }" @click="switchAuthMode('register')">注册</button>
+      </div>
+      <div class="ops-field">
+        <label class="ops-label">邮箱</label>
+        <input v-model="authEmail" class="auth-input" type="email" autocomplete="email" placeholder="you@example.com" @keyup.enter="submitAuth" />
+      </div>
+      <div class="ops-field">
+        <label class="ops-label">密码</label>
+        <input v-model="authPassword" class="auth-input" type="password" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" placeholder="至少 6 位" @keyup.enter="submitAuth" />
+      </div>
+      <div v-if="authError" class="error-tip summary-error">{{ authError }}</div>
+      <div class="ops-actions">
+        <button class="btn btn-primary auth-submit" :disabled="authBusy" @click="submitAuth">
+          {{ authBusy ? '处理中…' : (authMode === 'register' ? '注册并登录' : '登录') }}
+        </button>
+      </div>
+      <p class="auth-note">
+        <template v-if="authMode === 'register'">注册即表示同意服务条款与隐私政策。</template>
+        <template v-else>还没有账号？<a href="#" @click.prevent="switchAuthMode('register')">免费注册</a></template>
+      </p>
     </div>
   </div>
 

@@ -16,7 +16,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from app import auth
+from app import db
 from app import douyin_fallback
+from app import payments
+from app import settings
 from app import summarizer
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -51,6 +55,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+db.init_db()  # 账号/订单/额度表，首次启动自动建表
 
 
 class ParseRequest(BaseModel):
@@ -453,7 +459,7 @@ class SummarizeRequest(BaseModel):
     title: str | None = None  # 前端把 parse 拿到的标题带上，省一次元数据提取
 
 
-def run_summarize(task_id: str, url: str, title: str) -> None:
+def run_summarize(task_id: str, url: str, title: str, refund_user_id: str | None = None) -> None:
     task = TASKS[task_id]
     workdir = TEMP_DIR / f"sum_{task_id}"
     with SUMMARIZE_SEM:
@@ -469,18 +475,44 @@ def run_summarize(task_id: str, url: str, title: str) -> None:
                 status="done", percent=100.0, summary=result, finished_at=time.time()
             )
         except Exception as exc:
+            if refund_user_id:
+                db.decr_usage(refund_user_id, "summary")  # 失败退还当日额度
             task.update(status="error", error=str(exc), finished_at=time.time())
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
 
+def _summary_remaining(user: dict, vip: bool) -> int | None:
+    """免费用户返回今日剩余 AI 总结次数；VIP 返回 None（无限）。"""
+    if vip:
+        return None
+    return max(0, settings.FREE_SUMMARY_PER_DAY - db.get_usage(user["id"], "summary"))
+
+
 @app.post("/api/summarize")
-def summarize(req: SummarizeRequest):
+def summarize(req: SummarizeRequest, request: Request):
     url = normalize_url(req.url.strip())
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "请输入合法的 http(s) 视频链接")
     if douyin_fallback.is_douyin_url(url):
         raise HTTPException(422, "抖音视频没有可提取的字幕，暂不支持 AI 总结")
+
+    user = auth.require_user(request)  # 未登录 401：AI 总结强制登录
+    vip = db.is_vip(user)
+
+    cached = SUMMARY_CACHE.get(url)
+    cache_hit = bool(cached and time.time() - cached[0] <= SUMMARY_CACHE_TTL)
+
+    # 免费用户按日限次；命中缓存不消耗额度，故仅未命中时预扣（VIP 无限）
+    if not cache_hit and not vip:
+        used = db.get_usage(user["id"], "summary")
+        if used >= settings.FREE_SUMMARY_PER_DAY:
+            raise HTTPException(
+                429,
+                f"今日免费 AI 总结额度（{settings.FREE_SUMMARY_PER_DAY} 次）已用完，"
+                "开通 VIP 可无限次使用",
+            )
+        db.incr_usage(user["id"], "summary")  # 预扣，失败时 run_summarize 退还
 
     task_id = uuid.uuid4().hex[:12]
     title = (req.title or "").strip() or "未命名视频"
@@ -498,13 +530,15 @@ def summarize(req: SummarizeRequest):
         }
     task = TASKS[task_id]
 
-    cached = SUMMARY_CACHE.get(url)
-    if cached and time.time() - cached[0] <= SUMMARY_CACHE_TTL:
+    if cache_hit:
         task.update(status="done", percent=100.0, summary=cached[1], finished_at=time.time())
-        return {"task_id": task_id, "cached": True}
+        return {"task_id": task_id, "cached": True, "remaining": _summary_remaining(user, vip)}
 
-    threading.Thread(target=run_summarize, args=(task_id, url, title), daemon=True).start()
-    return {"task_id": task_id, "cached": False}
+    refund_user_id = None if vip else user["id"]
+    threading.Thread(
+        target=run_summarize, args=(task_id, url, title, refund_user_id), daemon=True
+    ).start()
+    return {"task_id": task_id, "cached": False, "remaining": _summary_remaining(user, vip)}
 
 
 # ---------------------------------------------------------------------------
@@ -627,49 +661,8 @@ def mindmap(req: MindmapRequest):
 
 
 # ---------------------------------------------------------------------------
-# 第二批 F：付费墙兑换码（无数据库）。config.json 的 pro_codes 即合法兑换码池，
-# 兑换后前端把 code 作为 token 存 localStorage，被门控接口每次校验（license-key 语义）
-# ---------------------------------------------------------------------------
-
-def _read_pro_config() -> dict:
-    cfg = summarizer.CONFIG_FILE
-    if not cfg.is_file():
-        return {}
-    try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def pro_codes() -> list[str]:
-    codes = _read_pro_config().get("pro_codes") or []
-    if isinstance(codes, str):
-        codes = [codes]
-    return [str(c).strip() for c in codes if str(c).strip()]
-
-
-def is_pro_token(token: str | None) -> bool:
-    token = (token or "").strip()
-    return bool(token) and token in pro_codes()
-
-
-class RedeemRequest(BaseModel):
-    code: str
-
-
-@app.post("/api/redeem")
-def redeem(req: RedeemRequest):
-    code = (req.code or "").strip()
-    if not code:
-        raise HTTPException(400, "请输入兑换码")
-    if code not in pro_codes():
-        raise HTTPException(403, "兑换码无效或已停用")
-    return {"pro": True, "token": code}
-
-
-# ---------------------------------------------------------------------------
-# 第二批 D：AI 对话追问（Pro 权益）。多轮、无状态：每次带全量 history，
+# 第二批 D：AI 对话追问（VIP 权益，迭代六由兑换码门控改为账号 VIP 门控）。
+# 多轮、无状态：每次带全量 history，
 # 上下文 = 压缩字幕稿（1h 缓存）+ 已有总结（读 SUMMARY_CACHE，不修改）
 # ---------------------------------------------------------------------------
 
@@ -686,7 +679,6 @@ class ChatRequest(BaseModel):
     url: str
     title: str | None = None
     messages: list[ChatMessage] = []
-    pro_token: str | None = None
 
 
 def _chat_transcript(url: str, workdir_parent: Path) -> str:
@@ -706,9 +698,10 @@ def _chat_transcript(url: str, workdir_parent: Path) -> str:
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest):
-    if not is_pro_token(req.pro_token):
-        raise HTTPException(403, "AI 对话追问为 Pro 权益，请先输入兑换码激活")
+def chat(req: ChatRequest, request: Request):
+    user = auth.require_user(request)  # 未登录 401
+    if not db.is_vip(user):
+        raise HTTPException(403, "AI 对话追问为 VIP 权益，请先开通 VIP")
     url = normalize_url(req.url.strip())
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "请输入合法的 http(s) 视频链接")
@@ -868,3 +861,77 @@ def verify_cookies(req: CookieVerifyRequest, request: Request):
         "subtitle_langs": langs,
         "matched_lang": matched,
     }
+
+
+# ---------------------------------------------------------------------------
+# 迭代六：账号体系（邮箱+密码，JWT）+ Stripe 支付（一次性 Checkout，VIP 30 天）
+# 纯新增端点；密码 bcrypt、金额服务端权威、webhook 验签+幂等（见 app/auth.py、app/payments.py）
+# ---------------------------------------------------------------------------
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/register")
+def register(req: RegisterRequest):
+    user = auth.register(req.email, req.password)
+    return {"token": auth.create_token(user["id"]), "user": auth.public_user(user)}
+
+
+@app.post("/api/login")
+def login(req: LoginRequest):
+    user = auth.login(req.email, req.password)
+    return {"token": auth.create_token(user["id"]), "user": auth.public_user(user)}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    """未登录返回 {logged_in: false}（200，便于前端静默探测）；登录返回账号+VIP+额度。"""
+    user = auth.get_current_user(request)
+    if not user:
+        return {"logged_in": False}
+    vip = db.is_vip(user)
+    return {
+        "logged_in": True,
+        "user": auth.public_user(user),
+        "vip": vip,
+        "summary_remaining": _summary_remaining(user, vip),
+        "free_summary_per_day": settings.FREE_SUMMARY_PER_DAY,
+    }
+
+
+@app.get("/api/orders")
+def orders(request: Request):
+    user = auth.require_user(request)
+    return {"orders": db.list_orders(user["id"])}
+
+
+@app.post("/api/checkout")
+def checkout(request: Request):
+    """为当前登录用户创建 Stripe 一次性支付会话，返回托管支付页 URL。"""
+    user = auth.require_user(request)
+    try:
+        session = payments.create_checkout_session(
+            user, request.headers.get("origin"), request.headers.get("referer")
+        )
+    except payments.PaymentError as exc:
+        raise HTTPException(503, str(exc))
+    return session
+
+
+@app.post("/api/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    """Stripe 回调：必须用原始 body 验签（不能用解析后的 JSON）。"""
+    payload = await request.body()
+    sig_header = request.headers.get("stripe-signature")
+    try:
+        result = payments.handle_webhook(payload, sig_header)
+    except payments.PaymentError as exc:
+        raise HTTPException(400, str(exc))
+    return {"received": True, **result}

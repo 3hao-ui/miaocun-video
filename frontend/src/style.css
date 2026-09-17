@@ -1653,3 +1653,101 @@ body {
     width: 100%;
   }
 }
+
+/* ---- 迭代六：账号登录/注册弹窗 + VIP 升级入口 + AI 总结锁定面板 ---- */
+.auth-modal {
+  max-width: 400px;
+}
+
+.auth-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 16px 0 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f1f5f9;
+}
+
+.auth-tabs button {
+  flex: 1;
+  padding: 8px 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.auth-tabs button.active {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.auth-input {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ring);
+  font-size: 14px;
+  color: var(--ink);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.auth-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--focus, rgba(23, 119, 255, 0.12));
+}
+
+.auth-submit {
+  width: 100%;
+  justify-content: center;
+}
+
+.auth-note {
+  margin: 14px 0 0;
+  text-align: center;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+
+.auth-note a {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.account-upgrade {
+  display: block;
+  width: 100%;
+  margin: 2px 0 6px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: #e8efff;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+}
+
+.account-upgrade:hover {
+  background: #dbe7ff;
+}
+
+.summary-lock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.summary-lock .btn {
+  min-width: 200px;
+  justify-content: center;
+}

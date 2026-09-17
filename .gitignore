@@ -9,6 +9,8 @@ backend/ffmpeg_bin/
 backend/cookies.txt
 backend/config.json
 backend/uvicorn.log
+backend/app.db
+backend/app.db-*
 
 # 前端
 frontend/node_modules/
