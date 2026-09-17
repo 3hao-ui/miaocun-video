@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@bytemd/plugin-gfm": "^1.22.0",
+    "bytemd": "^1.22.0",
     "html-to-image": "^1.11.13",
     "markmap-lib": "^0.18.12",
     "markmap-view": "^0.18.12",

@@ -88,10 +88,21 @@ def fetch_subtitles(url: str, workdir: Path) -> tuple[list[tuple[float, str]], s
     files = sorted(workdir.glob("*.vtt")) + sorted(workdir.glob("*.srt"))
     if not files:
         raise NoSubtitleError("该视频没有可用字幕（含平台自动字幕），暂不支持 AI 总结")
-    # 文件名形如 <id>.<lang>.vtt；多语言时取第一个（yt-dlp 已按优先级写入）
-    target = files[0]
-    parts = target.stem.split(".")
-    lang = parts[-1] if len(parts) > 1 else "unknown"
+
+    def lang_of(path: Path) -> str:
+        parts = path.stem.split(".")
+        return parts[-1] if len(parts) > 1 else ""
+
+    # 文件名形如 <id>.<lang>.vtt；多语言时按 LANG_PRIORITY 选轨
+    # （不能按字母序：B站 AI 翻译轨如 ai-ar 会排在 ai-zh 前面被误选）
+    target = None
+    for wanted in LANG_PRIORITY:
+        target = next((f for f in files if lang_of(f) == wanted), None)
+        if target:
+            break
+    if target is None:
+        target = files[0]
+    lang = lang_of(target) or "unknown"
 
     cues = parse_subtitle_file(target)
     if not cues:

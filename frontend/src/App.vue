@@ -3,6 +3,9 @@ import { computed, nextTick, onUnmounted, ref } from 'vue'
 import { Transformer } from 'markmap-lib'
 import { Markmap, loadCSS, loadJS } from 'markmap-view'
 import { toPng } from 'html-to-image'
+import { Viewer } from 'bytemd'
+import gfm from '@bytemd/plugin-gfm'
+import 'bytemd/dist/index.css'
 
 const url = ref('')
 const parsing = ref(false)
@@ -10,6 +13,7 @@ const info = ref(null)
 const quality = ref('best')
 const task = ref(null)
 const errorMsg = ref('')
+const activeTab = ref('summary')
 let pollTimer = null
 
 const statusText = {
@@ -45,6 +49,7 @@ async function parse() {
   summaryTask.value = null
   summaryError.value = ''
   stopSummaryPolling()
+  destroySummaryMarkdown()
   subtitle.value = null
   subtitleTask.value = null
   subtitleError.value = ''
@@ -59,6 +64,7 @@ async function parse() {
   chatInput.value = ''
   chatError.value = ''
   redeemError.value = ''
+  activeTab.value = 'summary'
   if (mm) {
     mm.destroy()
     mm = null
@@ -74,6 +80,7 @@ async function parse() {
     if (!res.ok) throw new Error(data.detail || '解析失败')
     info.value = data
     quality.value = data.qualities[0]?.key || 'best'
+    if (data.has_subtitle) startSummarize()
   } catch (err) {
     errorMsg.value = err.message
   } finally {
@@ -149,6 +156,7 @@ async function startSummarize() {
   if (!info.value) return
   summaryError.value = ''
   summary.value = null
+  destroySummaryMarkdown()
   copied.value = false
   copyFailed.value = false
   try {
@@ -178,6 +186,8 @@ async function pollSummaryTask() {
     if (data.status === 'done') {
       summary.value = data.summary
       stopSummaryPolling()
+      await nextTick()
+      renderSummaryMarkdown()
     } else if (data.status === 'error') {
       summaryError.value = data.error
       stopSummaryPolling()
@@ -198,6 +208,25 @@ const summaryMarkdown = computed(() => {
   if (s.terms?.length) md += `\n\n## 术语解释\n${s.terms.map((t) => `- ${t.term}：${t.definition}`).join('\n')}`
   return md
 })
+
+const mdViewerEl = ref(null)
+let mdViewer = null
+
+function renderSummaryMarkdown() {
+  if (!mdViewerEl.value) return
+  if (mdViewer) mdViewer.$destroy()
+  mdViewer = new Viewer({
+    target: mdViewerEl.value,
+    props: { value: summaryMarkdown.value, plugins: [gfm()] },
+  })
+}
+
+function destroySummaryMarkdown() {
+  if (mdViewer) {
+    mdViewer.$destroy()
+    mdViewer = null
+  }
+}
 
 async function copySummary() {
   const text = summaryMarkdown.value
@@ -374,8 +403,10 @@ async function pollMindmapTask() {
     if (data.status === 'done') {
       mindmap.value = data.mindmap
       stopMindmapPolling()
-      await nextTick()
-      renderMindmap()
+      if (activeTab.value === 'mindmap') {
+        await nextTick()
+        renderMindmap()
+      }
     } else if (data.status === 'error') {
       mindmapError.value = data.error
       stopMindmapPolling()
@@ -408,6 +439,16 @@ function toggleMindmapFullscreen() {
   mindmapFullscreen.value = !mindmapFullscreen.value
   nextTick(() => {
     if (mm) mm.fit()
+  })
+}
+
+function switchTab(key) {
+  activeTab.value = key
+  if (key !== 'mindmap') return
+  nextTick(() => {
+    if (!mindmap.value) return
+    if (mm) mm.fit()
+    else renderMindmap()
   })
 }
 
@@ -586,6 +627,7 @@ function clearChat() {
 onUnmounted(() => {
   stopPolling()
   stopSummaryPolling()
+  destroySummaryMarkdown()
   stopSubtitlePolling()
   stopMindmapPolling()
   stopBatchPolling()
@@ -672,191 +714,184 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <section v-if="info" class="card result">
-      <img v-if="info.thumbnail" referrerpolicy="no-referrer" class="result-thumb" :src="info.thumbnail" alt="封面" />
-      <div class="result-body">
-        <h2 class="result-title">{{ info.title }}</h2>
-        <div class="result-meta">
-          <span v-if="info.uploader">#{{ info.uploader }}</span>
-          <span v-if="info.duration">#{{ info.duration }}</span>
-          <span v-if="info.platform">#{{ info.platform }}</span>
-        </div>
-        <div class="section-label">选择清晰度</div>
-        <div class="chips">
-          <button
-            v-for="q in info.qualities"
-            :key="q.key"
-            class="chip"
-            :class="{ active: quality === q.key }"
-            @click="quality = q.key"
-          >
-            {{ q.label }}<small v-if="q.size">{{ q.size }}</small>
-          </button>
-        </div>
-        <div class="actions">
-          <button class="btn btn-primary" :disabled="!!task && task.status !== 'done' && task.status !== 'error'" @click="startDownload">
-            下载到本地
-          </button>
-          <button class="btn btn-ghost" :disabled="!selectedDirect || selectedDirect.needs_headers" :title="!selectedDirect ? '该清晰度需服务端合并，仅支持代理下载' : (selectedDirect.needs_headers ? '该平台直链有防盗链校验，浏览器无法直接打开，请使用下载到本地' : '浏览器直接打开直链')" @click="openDirect">
-            直链打开
-          </button>
-          <button class="btn btn-ai" :disabled="summaryLoading" title="提取视频字幕，AI 生成摘要、要点、章节时间线与术语解释" @click="startSummarize">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.7 5.6 1.9-5.6 1.9L12 18.1l-1.9-5.6L4.5 10.6l5.6-1.9L12 3z" /><path d="m19 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" /></svg>
-            {{ summaryLoading ? 'AI 总结中…' : 'AI 智能总结' }}
-          </button>
-          <button class="btn btn-ghost" :disabled="subtitleLoading" title="提取视频字幕，可在线阅读全文并下载 .srt 文件" @click="startSubtitle">
-            {{ subtitleLoading ? '字幕提取中…' : '下载字幕' }}
-          </button>
-          <button class="btn btn-ghost" :disabled="mindmapLoading" title="AI 生成视频知识思维导图，支持全屏展示与高清 PNG 下载" @click="startMindmap">
-            {{ mindmapLoading ? '脑图生成中…' : '思维导图' }}
-          </button>
-        </div>
-        <div v-if="task" class="progress-wrap">
-          <div class="progress-bar">
-            <div class="progress-fill" :style="{ width: (task.status === 'done' ? 100 : task.percent || 0) + '%' }"></div>
+    <section v-if="info" class="workspace">
+      <aside class="card result">
+        <img v-if="info.thumbnail" referrerpolicy="no-referrer" class="result-thumb" :src="info.thumbnail" alt="封面" />
+        <div class="result-body">
+          <h2 class="result-title">{{ info.title }}</h2>
+          <div class="result-meta">
+            <span v-if="info.uploader">#{{ info.uploader }}</span>
+            <span v-if="info.duration">#{{ info.duration }}</span>
+            <span v-if="info.platform">#{{ info.platform }}</span>
           </div>
-          <div class="progress-text">
-            <span :class="{ ok: task.status === 'done', fail: task.status === 'error' }">
-              {{ task.status === 'error' ? task.error : statusText[task.status] || task.status }}
-            </span>
-            <span v-if="task.status === 'downloading'">{{ task.percent }}% · {{ task.speed || '' }} · 剩余 {{ task.eta || '…' }}</span>
-            <span v-else-if="task.status === 'done'">文件大小 {{ task.size }}</span>
+          <div class="section-label">选择清晰度</div>
+          <div class="chips">
+            <button
+              v-for="q in info.qualities"
+              :key="q.key"
+              class="chip"
+              :class="{ active: quality === q.key }"
+              @click="quality = q.key"
+            >
+              {{ q.label }}<small v-if="q.size">{{ q.size }}</small>
+            </button>
           </div>
-          <div v-if="task.status === 'done'" class="actions">
-            <button class="btn btn-primary" @click="saveFile">保存文件到设备</button>
+          <div class="actions">
+            <button class="btn btn-primary" :disabled="!!task && task.status !== 'done' && task.status !== 'error'" @click="startDownload">
+              下载到本地
+            </button>
+            <button class="btn btn-ghost" :disabled="!selectedDirect || selectedDirect.needs_headers" :title="!selectedDirect ? '该清晰度需服务端合并，仅支持代理下载' : (selectedDirect.needs_headers ? '该平台直链有防盗链校验，浏览器无法直接打开，请使用下载到本地' : '浏览器直接打开直链')" @click="openDirect">
+              直链打开
+            </button>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="summaryTask || summaryError" class="card summary">
-      <template v-if="summaryLoading">
-        <div class="summary-head"><h2>AI 智能总结</h2></div>
-        <div class="summary-loading">
-          <span class="spinner"></span>
-          {{ summaryStatusText[summaryTask.status] || summaryTask.status }}
-          <small>首次生成约 10~60 秒，长视频会久一些；同一视频 1 小时内再次总结秒出</small>
-        </div>
-      </template>
-      <div v-else-if="summaryError && !summary" class="error-tip summary-error">{{ summaryError }}</div>
-      <template v-else-if="summary">
-        <div class="summary-head">
-          <h2>AI 智能总结</h2>
-          <span v-if="summary.lang" class="summary-lang">#字幕语言 {{ summary.lang }}</span>
-          <button class="btn btn-ghost summary-copy" @click="copySummary">{{ copied ? '已复制' : copyFailed ? '复制失败' : '复制 Markdown' }}</button>
-        </div>
-        <template v-if="summary.summary && summary.summary.length">
-          <div class="section-label">摘要</div>
-          <p v-for="(p, i) in summary.summary" :key="'s' + i" class="summary-para">{{ p }}</p>
-        </template>
-        <template v-if="summary.highlights && summary.highlights.length">
-          <div class="section-label">亮点</div>
-          <ul class="summary-list">
-            <li v-for="(h, i) in summary.highlights" :key="'h' + i">{{ h }}</li>
-          </ul>
-        </template>
-        <div v-if="summary.tags && summary.tags.length" class="summary-tags">
-          <span v-for="t in summary.tags" :key="t">#{{ t }}</span>
-        </div>
-        <template v-if="summary.chapters && summary.chapters.length">
-          <div class="section-label">章节时间线</div>
-          <div v-for="(c, i) in summary.chapters" :key="'c' + i" class="chapter">
-            <span class="chapter-time">{{ c.start }}</span>
-            <div class="chapter-body">
-              <b>{{ c.title }}</b>
-              <p>{{ c.summary }}</p>
+          <div v-if="task" class="progress-wrap">
+            <div class="progress-bar">
+              <div class="progress-fill" :style="{ width: (task.status === 'done' ? 100 : task.percent || 0) + '%' }"></div>
+            </div>
+            <div class="progress-text">
+              <span :class="{ ok: task.status === 'done', fail: task.status === 'error' }">
+                {{ task.status === 'error' ? task.error : statusText[task.status] || task.status }}
+              </span>
+              <span v-if="task.status === 'downloading'">{{ task.percent }}% · {{ task.speed || '' }} · 剩余 {{ task.eta || '…' }}</span>
+              <span v-else-if="task.status === 'done'">文件大小 {{ task.size }}</span>
+            </div>
+            <div v-if="task.status === 'done'" class="actions">
+              <button class="btn btn-primary" @click="saveFile">保存文件到设备</button>
             </div>
           </div>
-        </template>
-        <template v-if="summary.terms && summary.terms.length">
-          <div class="section-label">术语解释</div>
-          <div v-for="(t, i) in summary.terms" :key="'t' + i" class="term"><b>{{ t.term }}</b>：{{ t.definition }}</div>
-        </template>
-      </template>
-    </section>
-
-    <section v-if="subtitleTask || subtitleError" class="card subtitle-card">
-      <template v-if="subtitleLoading">
-        <div class="summary-head"><h2>字幕提取</h2></div>
-        <div class="summary-loading"><span class="spinner"></span>正在提取视频字幕…</div>
-      </template>
-      <div v-else-if="subtitleError && !subtitle" class="error-tip summary-error">{{ subtitleError }}</div>
-      <template v-else-if="subtitle">
-        <div class="summary-head">
-          <h2>字幕全文</h2>
-          <span class="summary-lang">#{{ subtitle.lang }} · {{ subtitle.lines }} 句</span>
-          <button class="btn btn-primary summary-copy" @click="downloadSubtitle">下载 .srt</button>
         </div>
-        <div class="subtitle-scroll">
-          <div v-for="(c, i) in subtitleCues" :key="i" class="subtitle-line">
-            <span class="subtitle-ts">{{ c.start }}</span>
-            <span class="subtitle-text">{{ c.text }}</span>
+      </aside>
+
+      <div class="card panel">
+        <div class="panel-head">
+          <div class="panel-tabs">
+            <button class="panel-tab" :class="{ active: activeTab === 'summary' }" @click="switchTab('summary')">AI 总结</button>
+            <button class="panel-tab" :class="{ active: activeTab === 'subtitle' }" @click="switchTab('subtitle')">字幕转录</button>
+            <button class="panel-tab" :class="{ active: activeTab === 'mindmap' }" @click="switchTab('mindmap')">思维导图</button>
+            <button class="panel-tab" :class="{ active: activeTab === 'chat' }" @click="switchTab('chat')">AI 对话</button>
           </div>
-        </div>
-      </template>
-    </section>
-
-    <section v-if="mindmapTask || mindmapError" class="card mindmap-card" :class="{ fullscreen: mindmapFullscreen }">
-      <template v-if="mindmapLoading">
-        <div class="summary-head"><h2>知识思维导图</h2></div>
-        <div class="summary-loading">
-          <span class="spinner"></span>AI 正在梳理视频知识结构…
-          <small>首次生成约 10~40 秒；同一视频 1 小时内再次生成秒出</small>
-        </div>
-      </template>
-      <div v-else-if="mindmapError && !mindmap" class="error-tip summary-error">{{ mindmapError }}</div>
-      <template v-else-if="mindmap">
-        <div class="summary-head">
-          <h2>知识思维导图</h2>
-          <span v-if="mindmap.lang" class="summary-lang">#字幕语言 {{ mindmap.lang }}</span>
-          <div class="mindmap-actions">
-            <button class="btn btn-ghost" :disabled="exportingPng" @click="exportMindmapPng">{{ exportingPng ? '导出中…' : '下载高清 PNG' }}</button>
-            <button class="btn btn-ghost" @click="toggleMindmapFullscreen">{{ mindmapFullscreen ? '退出全屏' : '全屏展示' }}</button>
-          </div>
-        </div>
-        <div v-if="mindmapError" class="error-tip summary-error">{{ mindmapError }}</div>
-        <div class="mindmap-view">
-          <svg ref="mindmapSvg"></svg>
-        </div>
-      </template>
-    </section>
-
-    <section v-if="info" class="card chat-card">
-      <div class="summary-head">
-        <h2>AI 对话追问</h2>
-        <span class="pro-item chat-pro-tag">Pro 权益</span>
-        <button v-if="proToken && chatMessages.length" class="btn btn-ghost summary-copy" @click="clearChat">清空对话</button>
-      </div>
-      <template v-if="!proToken">
-        <p class="chat-lock-tip">AI 对话追问为 Pro 权益：激活后可基于本视频的字幕与总结连续追问，深入任何细节。</p>
-        <div class="redeem-row">
-          <input v-model="redeemCode" class="redeem-input" placeholder="请输入 Pro 兑换码" @keyup.enter="redeem" />
-          <button class="btn btn-primary" :disabled="redeeming || !redeemCode.trim()" @click="redeem">
-            {{ redeeming ? '激活中…' : '激活 Pro' }}
+          <button class="btn btn-ai panel-resummarize" :disabled="summaryLoading" title="提取视频字幕，AI 生成摘要、要点、章节时间线与术语解释" @click="startSummarize">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.7 5.6 1.9-5.6 1.9L12 18.1l-1.9-5.6L4.5 10.6l5.6-1.9L12 3z" /><path d="m19 15.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" /></svg>
+            {{ summaryLoading ? '总结中…' : summary || summaryTask ? '重新总结' : 'AI 总结' }}
           </button>
         </div>
-        <div v-if="redeemError" class="error-tip summary-error">{{ redeemError }}</div>
-      </template>
-      <template v-else>
-        <div class="chat-log">
-          <div v-for="(m, i) in chatMessages" :key="i" class="chat-msg" :class="m.role">
-            <div class="chat-bubble">{{ m.content }}</div>
+        <div class="panel-body">
+          <div v-show="activeTab === 'summary'" class="tab-pane">
+            <template v-if="summaryLoading">
+              <div class="summary-loading">
+                <span class="spinner"></span>
+                {{ summaryStatusText[summaryTask.status] || summaryTask.status }}
+                <small>首次生成约 10~60 秒，长视频会久一些；同一视频 1 小时内再次总结秒出</small>
+              </div>
+            </template>
+            <div v-else-if="summaryError && !summary" class="error-tip summary-error">{{ summaryError }}</div>
+            <template v-else-if="summary">
+              <div class="summary-head">
+                <h2>AI 智能总结</h2>
+                <span v-if="summary.lang" class="summary-lang">#字幕语言 {{ summary.lang }}</span>
+                <button class="btn btn-ghost summary-copy" @click="copySummary">{{ copied ? '已复制' : copyFailed ? '复制失败' : '复制 Markdown' }}</button>
+              </div>
+              <div ref="mdViewerEl" class="md-viewer"></div>
+            </template>
+            <div v-else class="tab-empty">
+              <p v-if="info.has_subtitle">解析完成后已自动开始 AI 总结；如未开始请点击右上角「重新总结」</p>
+              <p v-else>该视频未检测到字幕，暂无法生成 AI 总结；无字幕 AI 转写（ASR）为 Pro 即将上线权益</p>
+            </div>
           </div>
-          <div v-if="chatLoading" class="chat-msg assistant">
-            <div class="chat-bubble typing">思考中…</div>
+
+          <div v-show="activeTab === 'subtitle'" class="tab-pane">
+            <template v-if="subtitleLoading">
+              <div class="summary-loading"><span class="spinner"></span>正在提取视频字幕…</div>
+            </template>
+            <div v-else-if="subtitleError && !subtitle" class="error-tip summary-error">{{ subtitleError }}</div>
+            <template v-else-if="subtitle">
+              <div class="summary-head">
+                <h2>字幕全文</h2>
+                <span class="summary-lang">#{{ subtitle.lang }} · {{ subtitle.lines }} 句</span>
+                <button class="btn btn-primary summary-copy" @click="downloadSubtitle">下载 .srt</button>
+              </div>
+              <div class="subtitle-scroll">
+                <div v-for="(c, i) in subtitleCues" :key="i" class="subtitle-line">
+                  <span class="subtitle-ts">{{ c.start }}</span>
+                  <span class="subtitle-text">{{ c.text }}</span>
+                </div>
+              </div>
+            </template>
+            <div v-else class="tab-empty">
+              <p>提取视频字幕文件：在线阅读全文，并下载 .srt 字幕文件</p>
+              <button class="btn btn-primary" :disabled="subtitleLoading" @click="startSubtitle">提取字幕</button>
+            </div>
+          </div>
+
+          <div v-show="activeTab === 'mindmap'" class="tab-pane">
+            <div class="mindmap-card" :class="{ fullscreen: mindmapFullscreen }">
+              <template v-if="mindmapLoading">
+                <div class="summary-loading">
+                  <span class="spinner"></span>AI 正在梳理视频知识结构…
+                  <small>首次生成约 10~40 秒；同一视频 1 小时内再次生成秒出</small>
+                </div>
+              </template>
+              <div v-else-if="mindmapError && !mindmap" class="error-tip summary-error">{{ mindmapError }}</div>
+              <template v-else-if="mindmap">
+                <div class="summary-head">
+                  <h2>知识思维导图</h2>
+                  <span v-if="mindmap.lang" class="summary-lang">#字幕语言 {{ mindmap.lang }}</span>
+                  <div class="mindmap-actions">
+                    <button class="btn btn-ghost" :disabled="exportingPng" @click="exportMindmapPng">{{ exportingPng ? '导出中…' : '下载高清 PNG' }}</button>
+                    <button class="btn btn-ghost" @click="toggleMindmapFullscreen">{{ mindmapFullscreen ? '退出全屏' : '全屏展示' }}</button>
+                  </div>
+                </div>
+                <div v-if="mindmapError" class="error-tip summary-error">{{ mindmapError }}</div>
+                <div class="mindmap-view">
+                  <svg ref="mindmapSvg"></svg>
+                </div>
+              </template>
+              <div v-else class="tab-empty">
+                <p>AI 梳理视频知识结构生成思维导图，支持全屏展示与高清 PNG 下载</p>
+                <button class="btn btn-primary" :disabled="mindmapLoading" @click="startMindmap">生成思维导图</button>
+              </div>
+            </div>
+          </div>
+
+          <div v-show="activeTab === 'chat'" class="tab-pane">
+            <div class="summary-head">
+              <h2>AI 对话追问</h2>
+              <span class="pro-item chat-pro-tag">Pro 权益</span>
+              <button v-if="proToken && chatMessages.length" class="btn btn-ghost summary-copy" @click="clearChat">清空对话</button>
+            </div>
+            <template v-if="!proToken">
+              <p class="chat-lock-tip">AI 对话追问为 Pro 权益：激活后可基于本视频的字幕与总结连续追问，深入任何细节。</p>
+              <div class="redeem-row">
+                <input v-model="redeemCode" class="redeem-input" placeholder="请输入 Pro 兑换码" @keyup.enter="redeem" />
+                <button class="btn btn-primary" :disabled="redeeming || !redeemCode.trim()" @click="redeem">
+                  {{ redeeming ? '激活中…' : '激活 Pro' }}
+                </button>
+              </div>
+              <div v-if="redeemError" class="error-tip summary-error">{{ redeemError }}</div>
+            </template>
+            <template v-else>
+              <div class="chat-log">
+                <div v-for="(m, i) in chatMessages" :key="i" class="chat-msg" :class="m.role">
+                  <div class="chat-bubble">{{ m.content }}</div>
+                </div>
+                <div v-if="chatLoading" class="chat-msg assistant">
+                  <div class="chat-bubble typing">思考中…</div>
+                </div>
+              </div>
+              <div v-if="chatError" class="error-tip summary-error">{{ chatError }}</div>
+              <div class="chat-input-row">
+                <input
+                  v-model="chatInput"
+                  class="redeem-input"
+                  placeholder="就这个视频继续追问，如：视频里如何解决过拟合？"
+                  @keyup.enter="sendChat"
+                />
+                <button class="btn btn-primary" :disabled="chatLoading || !chatInput.trim()" @click="sendChat">发送</button>
+              </div>
+            </template>
           </div>
         </div>
-        <div v-if="chatError" class="error-tip summary-error">{{ chatError }}</div>
-        <div class="chat-input-row">
-          <input
-            v-model="chatInput"
-            class="redeem-input"
-            placeholder="就这个视频继续追问，如：视频里如何解决过拟合？"
-            @keyup.enter="sendChat"
-          />
-          <button class="btn btn-primary" :disabled="chatLoading || !chatInput.trim()" @click="sendChat">发送</button>
-        </div>
-      </template>
+      </div>
     </section>
 
     <section id="pro" class="pro-banner">

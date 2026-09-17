@@ -66,7 +66,7 @@ body {
 }
 
 .main {
-  max-width: 860px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 0 16px 64px;
 }
@@ -186,19 +186,21 @@ body {
 }
 
 .result {
-  margin-top: 32px;
-  padding: 18px;
+  margin: 0;
+  padding: 16px;
   display: flex;
-  gap: 18px;
+  flex-direction: column;
+  gap: 6px;
+  position: sticky;
+  top: 66px;
 }
 
 .result-thumb {
-  flex: 0 0 200px;
-  min-width: 0;
+  width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 10px;
-  object-fit: cover;
-  background: #f1f5f9;
+  object-fit: contain;
+  background: #e9edf2;
 }
 
 .result-body {
@@ -476,11 +478,6 @@ body {
   filter: brightness(1.07);
 }
 
-.summary {
-  margin-top: 14px;
-  padding: 18px;
-}
-
 .summary-head {
   display: flex;
   align-items: center;
@@ -542,74 +539,25 @@ body {
   max-width: none;
 }
 
-.summary-para {
-  margin: 6px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-}
-
-.summary-list {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  font-size: 14px;
-  line-height: 1.8;
-}
-
-.summary-list li {
-  margin: 4px 0;
-}
-
-.summary-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+.md-viewer {
   margin-top: 12px;
-  color: var(--sub);
-  font-size: 12px;
 }
 
-.chapter {
-  display: flex;
-  gap: 12px;
-  margin-top: 10px;
-}
-
-.chapter-time {
-  flex: none;
-  height: fit-content;
-  padding: 3px 10px;
-  border-radius: 9999px;
-  background: #eaf3ff;
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.chapter-body {
-  min-width: 0;
-}
-
-.chapter-body b {
+.md-viewer .markdown-body {
+  background: transparent;
   font-size: 14px;
+  line-height: 1.8;
 }
 
-.chapter-body p {
-  margin: 4px 0 0;
-  color: var(--sub);
-  font-size: 13px;
-  line-height: 1.7;
+.md-viewer .markdown-body h1 {
+  margin-top: 0;
+  font-size: 20px;
 }
 
-.term {
-  margin-top: 8px;
-  color: var(--sub);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.term b {
-  color: var(--ink);
+.md-viewer .markdown-body h2 {
+  font-size: 16px;
+  border-bottom: 1px solid #eef2f6;
+  padding-bottom: 6px;
 }
 
 .pro-item.live {
@@ -736,11 +684,6 @@ body {
 }
 
 /* ---- 字幕下载 + 在线阅读（第一批 A）---- */
-.subtitle-card {
-  margin-top: 14px;
-  padding: 18px;
-}
-
 .subtitle-scroll {
   margin-top: 12px;
   max-height: 420px;
@@ -845,11 +788,6 @@ body {
 }
 
 /* ---- 付费墙兑换码 + AI 对话追问（第二批）---- */
-.chat-card {
-  margin-top: 14px;
-  padding: 18px;
-}
-
 .chat-pro-tag {
   padding: 4px 12px;
   font-size: 11px;
@@ -951,5 +889,104 @@ body {
 
   .chat-bubble {
     max-width: 92%;
+  }
+}
+
+/* ---- 同屏双栏 + 四页签面板（迭代三）---- */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-top: 28px;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.panel-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.panel-tab {
+  flex: none;
+  padding: 9px 14px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.panel-tab:hover {
+  color: var(--ink);
+}
+
+.panel-tab.active {
+  color: var(--primary);
+  background: #eaf3ff;
+}
+
+.panel-resummarize {
+  flex: none;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.panel-body {
+  padding: 16px 18px 20px;
+  max-height: calc(100vh - 210px);
+  min-height: 420px;
+  overflow-y: auto;
+}
+
+.tab-empty {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--sub);
+  font-size: 13px;
+}
+
+.tab-empty p {
+  margin: 0 0 14px;
+  line-height: 1.7;
+}
+
+.tab-pane .mindmap-card:not(.fullscreen) {
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 900px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .result {
+    position: static;
+  }
+
+  .panel-body {
+    max-height: none;
+    min-height: 0;
   }
 }

@@ -108,10 +108,19 @@ def base_opts() -> dict:
     return opts
 
 
-def extract_info_unlocked(url: str) -> dict:
-    opts = base_opts()
-    opts["skip_download"] = True
-    apply_proxy(opts, url)
+def extract_info_unlocked(url: str, list_subtitles: bool = False) -> dict:
+    def build_opts() -> dict:
+        opts = base_opts()
+        opts["skip_download"] = True
+        if list_subtitles:
+            # B站等提取器仅在 writesubtitles/listsubtitles 开启时才列字幕轨
+            # （yt-dlp BiliBiliIE.extract_subtitles 门控），否则 subtitles 恒为空
+            opts["writesubtitles"] = True
+            opts["writeautomaticsub"] = True
+        apply_proxy(opts, url)
+        return opts
+
+    opts = build_opts()
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             return ydl.extract_info(url, download=False)
@@ -125,9 +134,7 @@ def extract_info_unlocked(url: str) -> dict:
         last = exc
         for source in candidates:
             COOKIE_STATE["current"] = source
-            opts = base_opts()
-            opts["skip_download"] = True
-            apply_proxy(opts, url)
+            opts = build_opts()
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=False)
@@ -211,7 +218,7 @@ def parse(req: ParseRequest):
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "请输入合法的 http(s) 视频链接")
     try:
-        info = extract_info_unlocked(url)
+        info = extract_info_unlocked(url, list_subtitles=True)
     except Exception as exc:
         if douyin_fallback.is_douyin_url(url):
             fallback = douyin_fallback.parse_douyin(url)
@@ -273,6 +280,7 @@ def parse(req: ParseRequest):
         "duration": human_duration(info.get("duration")),
         "thumbnail": info.get("thumbnail"),
         "platform": info.get("extractor_key") or info.get("extractor"),
+        "has_subtitle": bool(info.get("subtitles") or info.get("automatic_captions")),
         "qualities": qualities,
         "direct": direct,
     }
