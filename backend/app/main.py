@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import imageio_ffmpeg
 import yt_dlp
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -728,3 +728,143 @@ def chat(req: ChatRequest):
         summary = cached_summary[1] if cached_summary else None
         reply = summarizer.chat_with_context(title, transcript, summary, history)
     return {"reply": reply}
+
+
+# ---------------------------------------------------------------------------
+# 迭代四：运营者 Cookies 上传页（限 localhost）。自动读取浏览器 cookies 失败时
+# （App-Bound 加密 / cookie 库锁定）的手动兜底：运营者用浏览器扩展导出
+# Netscape 格式 cookies.txt，在本机页面上传，落盘 backend/cookies.txt 长期生效。
+# 安全：所有 /api/cookies/* 仅允许本机访问；status 只返回数量/域名/时间，绝不返回 cookie 值。
+# 注意：若未来套 nginx 等反向代理，request.client.host 会变成代理本机 IP，
+#       需改用 X-Forwarded-For 校验或独立内网端口（当前单机 uvicorn 部署无此问题）。
+# ---------------------------------------------------------------------------
+
+LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def _require_local(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in LOCAL_HOSTS:
+        raise HTTPException(403, "运营者工具仅限本机（localhost）访问")
+
+
+def _parse_netscape_cookies(content: str) -> tuple[int, list[str]]:
+    """解析 Netscape cookies.txt 文本，返回 (有效 cookie 数, 去重域名列表)。
+
+    只统计与脱敏，绝不返回 cookie 名/值，避免运营者登录态经接口泄露。
+    有效行 = 去注释/空行后含 ≥7 个制表符分隔字段（domain…value）。
+    """
+    count = 0
+    domains: set[str] = set()
+    for line in content.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) >= 7:
+            count += 1
+            domains.add(fields[0].lstrip("."))
+    return count, sorted(domains)
+
+
+def _cookie_status() -> dict:
+    if not COOKIE_FILE.exists():
+        return {"exists": False, "count": 0, "domains": [], "mtime": None}
+    try:
+        content = COOKIE_FILE.read_text(encoding="utf-8", errors="ignore")
+        stat = COOKIE_FILE.stat()
+    except OSError:
+        return {"exists": False, "count": 0, "domains": [], "mtime": None}
+    count, domains = _parse_netscape_cookies(content)
+    return {
+        "exists": True,
+        "count": count,
+        "domains": domains,
+        "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
+    }
+
+
+class CookieUploadRequest(BaseModel):
+    content: str
+
+
+class CookieVerifyRequest(BaseModel):
+    url: str
+
+
+@app.get("/api/cookies/status")
+def cookies_status(request: Request):
+    _require_local(request)
+    return _cookie_status()
+
+
+@app.post("/api/cookies/upload")
+def upload_cookies(req: CookieUploadRequest, request: Request):
+    _require_local(request)
+    content = req.content or ""
+    if not content.strip():
+        raise HTTPException(400, "内容为空")
+    count, _domains = _parse_netscape_cookies(content)
+    if count == 0:
+        raise HTTPException(
+            400,
+            "未识别到有效 cookie 行，请确认是 Netscape 格式 cookies.txt"
+            "（可用浏览器扩展「Get cookies.txt LOCALLY」导出）",
+        )
+    if not content.endswith("\n"):
+        content += "\n"
+    COOKIE_FILE.write_text(content, encoding="utf-8")
+    # 清掉可能残留的「浏览器来源」状态，确保后续请求走新上传的 cookies.txt
+    COOKIE_STATE["current"] = None
+    return _cookie_status()
+
+
+@app.post("/api/cookies/clear")
+def clear_cookies(request: Request):
+    _require_local(request)
+    if COOKIE_FILE.exists():
+        COOKIE_FILE.unlink()
+    COOKIE_STATE["current"] = None
+    return _cookie_status()
+
+
+@app.post("/api/cookies/verify")
+def verify_cookies(req: CookieVerifyRequest, request: Request):
+    """用当前 cookies.txt 实测能否解锁字幕（运营者上传后立即确认生效）。
+
+    刻意不走 extract_info_unlocked：其 auth 错误回退会自动读浏览器 cookies 并
+    落盘，可能覆盖运营者刚上传的文件。这里只用 base_opts()（含 cookie_opts）直连一次。
+    """
+    _require_local(request)
+    url = normalize_url(req.url.strip())
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "请输入合法的 http(s) 视频链接")
+    opts = base_opts()
+    opts["skip_download"] = True
+    opts["writesubtitles"] = True
+    opts["writeautomaticsub"] = True
+    apply_proxy(opts, url)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        raise HTTPException(422, f"验证失败：{exc}")
+
+    def _langs_with_tracks(d: dict | None) -> set[str]:
+        # 某些提取器会列出全部语言但 formats 为空，需过滤掉这类假阳性
+        return {lang for lang, fmts in (d or {}).items() if fmts}
+
+    available = _langs_with_tracks(info.get("subtitles")) | _langs_with_tracks(
+        info.get("automatic_captions")
+    )
+    available -= {"danmaku", "live_chat"}
+    langs = sorted(available)
+    matched = next((w for w in summarizer.LANG_PRIORITY if w in available), None)
+    return {
+        "ok": True,
+        "title": info.get("title"),
+        "cookies_active": COOKIE_FILE.exists(),
+        "has_subtitle": bool(available),
+        "subtitle_langs": langs,
+        "matched_lang": matched,
+    }

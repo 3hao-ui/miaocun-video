@@ -990,3 +990,227 @@ body {
     min-height: 0;
   }
 }
+
+/* ---- 运营者 Cookies 上传页（迭代四，仅 localhost）---- */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ops-gear {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--ring);
+  background: #fff;
+  color: var(--sub);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ops-gear:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+.ops-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.ops-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 22px 24px 24px;
+}
+
+.ops-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ops-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.ops-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: var(--sub);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ops-close:hover {
+  background: #e2e8f0;
+  color: var(--ink);
+}
+
+.ops-desc {
+  margin: 10px 0 0;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.ops-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sub);
+}
+
+.ops-status {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fbfcfe;
+  box-shadow: inset 0 0 0 1px var(--ring);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ops-status .ops-label {
+  display: inline;
+  margin: 0 8px 0 0;
+}
+
+.ops-muted {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.ops-ok {
+  color: #16a34a;
+  font-weight: 600;
+}
+
+.ops-warn {
+  color: #d97706;
+  font-weight: 600;
+}
+
+.ops-field {
+  margin-top: 16px;
+}
+
+.ops-field input[type='file'] {
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.ops-textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ring);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink);
+  resize: vertical;
+  outline: none;
+}
+
+.ops-textarea:focus {
+  border-color: var(--primary);
+}
+
+.ops-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ops-verify {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--ring);
+}
+
+.ops-verify-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ops-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--ring);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+
+.ops-input:focus {
+  border-color: var(--primary);
+}
+
+.ops-verify-result {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fbfcfe;
+  box-shadow: inset 0 0 0 1px var(--ring);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ops-verify-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.ops-msg {
+  margin-top: 14px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #16a34a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .ops-overlay {
+    padding: 12px;
+  }
+
+  .ops-modal {
+    max-height: calc(100vh - 24px);
+    padding: 18px 16px 20px;
+  }
+
+  .ops-verify-row {
+    flex-direction: column;
+  }
+
+  .ops-verify-row .btn {
+    width: 100%;
+  }
+}
