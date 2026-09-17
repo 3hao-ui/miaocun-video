@@ -3,11 +3,241 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="粘贴链接，一键下载全网视频。高清无水印，手机也能用。" />
-    <title>秒存视频 - 全网视频一键下载</title>
+
+    <!-- ===== SEO：站点基础信息 =====
+         BASE_URL 当前为开发环境 http://localhost:5173
+         生产上线时全局替换为真实域名（canonical / og:url / sitemap / robots 同步替换） -->
+    <title>秒存视频 - 全网视频下载_在线视频解析_AI视频总结_无水印</title>
+    <meta
+      name="description"
+      content="秒存视频是在线视频下载器：粘贴链接即可解析并下载 B站、YouTube、抖音、微博、推特等 1800+ 平台视频，高清无水印、手机可用，还支持 AI 视频总结、字幕下载与思维导图生成。免费在线使用，无需安装。"
+    />
+    <meta
+      name="keywords"
+      content="视频下载,全网视频下载,在线视频下载,视频解析,视频下载器,AI视频总结,视频字幕下载,视频思维导图,B站视频下载,抖音视频下载,YouTube下载,无水印视频下载,免费视频下载"
+    />
+    <meta name="author" content="秒存视频" />
+    <meta name="robots" content="index,follow" />
+    <link rel="canonical" href="http://localhost:5173/" />
+
+    <!-- ===== 百度 / 国内移动端适配 ===== -->
+    <meta name="applicable-device" content="pc,mobile" />
+    <meta name="MobileOptimized" content="width" />
+    <meta name="HandheldFriendly" content="True" />
+    <meta name="format-detection" content="telephone=no" />
+    <!-- 上线后到百度站长平台(zhanzhang.baidu.com)获取验证码并替换 content -->
+    <meta name="baidu-site-verification" content="codeva-REPLACE_ME" />
+
+    <!-- ===== Open Graph（微信/QQ/微博等分享卡片） ===== -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="秒存视频" />
+    <meta property="og:title" content="秒存视频 - 全网视频一键下载 · AI 智能总结" />
+    <meta
+      property="og:description"
+      content="粘贴链接，一键下载 B站 / YouTube / 抖音 等 1800+ 平台视频，高清无水印；AI 总结、字幕下载、思维导图一站搞定。免费在线使用。"
+    />
+    <meta property="og:url" content="http://localhost:5173/" />
+    <meta property="og:image" content="http://localhost:5173/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="秒存视频 - 全网视频一键下载 · AI 智能总结" />
+    <meta property="og:locale" content="zh_CN" />
+
+    <!-- ===== Twitter Card ===== -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="秒存视频 - 全网视频一键下载 · AI 智能总结" />
+    <meta
+      name="twitter:description"
+      content="粘贴链接，一键下载 1800+ 平台视频，高清无水印；AI 总结、字幕、思维导图一站搞定。"
+    />
+    <meta name="twitter:image" content="http://localhost:5173/og-image.png" />
+
+    <!-- ===== 图标 / 主题色 / 清单 ===== -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#1777ff" />
+
+    <!-- ===== 结构化数据 JSON-LD ===== -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "http://localhost:5173/#organization",
+            "name": "秒存视频",
+            "url": "http://localhost:5173/",
+            "logo": "http://localhost:5173/favicon.png"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "http://localhost:5173/#website",
+            "name": "秒存视频",
+            "alternateName": "万能视频下载",
+            "url": "http://localhost:5173/",
+            "inLanguage": "zh-CN",
+            "description": "全网视频一键下载与 AI 智能总结的在线工具",
+            "publisher": { "@id": "http://localhost:5173/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "http://localhost:5173/#app",
+            "name": "秒存视频",
+            "url": "http://localhost:5173/",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "Web, Windows, macOS, Android, iOS",
+            "inLanguage": "zh-CN",
+            "description": "在线视频下载器：解析并下载 1800+ 平台视频，高清无水印，支持 AI 视频总结、字幕下载与思维导图。",
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "免费版",
+                "price": "0",
+                "priceCurrency": "CNY",
+                "description": "无限次视频下载、字幕下载、思维导图，每日 3 次 AI 总结"
+              },
+              {
+                "@type": "Offer",
+                "name": "VIP 高级版",
+                "price": "9.9",
+                "priceCurrency": "CNY",
+                "description": "无限次 AI 视频总结、AI 视频问答，含免费版全部功能"
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "http://localhost:5173/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "秒存视频支持哪些视频平台？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "支持 1800+ 平台，包括 B站(bilibili)、YouTube、抖音、TikTok、微博、推特(X)、Instagram 等全球主流视频站点。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "需要安装软件或 App 吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "不需要。秒存视频是纯网页在线工具，电脑和手机浏览器打开即可使用，无需安装任何软件。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "下载的视频有水印吗？清晰度如何？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "无水印。支持从 360P 到 4K 多种清晰度自由选择，也可仅下载音频 MP3。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "AI 视频总结怎么用？免费吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "登录后即可使用。免费用户每日 3 次 AI 视频总结，开通 VIP 后无限次，并解锁 AI 视频问答（对话追问）。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "支持字幕下载和思维导图吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "支持，且免费。可在线查看字幕全文并下载 .srt 文件，也可生成知识思维导图并导出高清 PNG。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "VIP 多少钱？如何付费？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "VIP 为 ¥9.9/月，通过 Stripe 国际支付（支持主流银行卡）一次性开通，到期可手动续费。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <style>
+      /* 仅作用于 noscript 兜底正文（JS 关闭时才可见），不影响正常应用 */
+      .seo-static {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        color: #0f172a;
+        line-height: 1.75;
+      }
+      .seo-static h1 { font-size: 26px; margin: 0 0 12px; }
+      .seo-static h2 { font-size: 20px; margin: 32px 0 10px; }
+      .seo-static h3 { font-size: 16px; margin: 16px 0 6px; }
+      .seo-static p, .seo-static li { color: #334155; font-size: 15px; }
+      .seo-static .seo-kw { margin-top: 40px; color: #64748b; font-size: 13px; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+
+    <!-- 爬虫兜底正文：不跑 JS 的搜索引擎（如百度蜘蛛）可直接读到源码文字。
+         开启 JS 的用户不会看到此块（noscript 不渲染），Vue 挂载后也不受影响。 -->
+    <noscript>
+      <div class="seo-static">
+        <h1>秒存视频 - 全网视频一键下载与 AI 智能总结</h1>
+        <p>
+          秒存视频是一款免费在线视频下载器：粘贴视频链接，即可自动识别并下载 B站、YouTube、抖音、TikTok、微博、推特(X)、Instagram
+          等 1800+ 平台的视频，高清无水印、手机浏览器也能用，无需安装任何软件。除下载外，还提供 AI
+          视频总结、字幕下载与知识思维导图等智能功能。
+        </p>
+
+        <h2>核心功能</h2>
+        <h3>支持 1800+ 平台</h3>
+        <p>YouTube、Bilibili、抖音、TikTok、Twitter、Instagram 等全球主流视频平台全覆盖。</p>
+        <h3>极速解析下载</h3>
+        <p>智能解析视频链接，自动匹配最优下载方式，支持批量下载多个视频。</p>
+        <h3>多种清晰度与无水印</h3>
+        <p>从 360P 到 4K 多种清晰度自由选择，也可仅下载音频 MP3，全程无水印。</p>
+        <h3>AI 视频总结</h3>
+        <p>AI 智能分析视频字幕，一键生成摘要、要点、章节时间线与术语解释。</p>
+        <h3>字幕下载与思维导图</h3>
+        <p>在线查看字幕全文并下载 .srt 文件；AI 梳理知识结构生成思维导图，支持导出高清 PNG。</p>
+        <h3>AI 对话追问</h3>
+        <p>基于当前视频的字幕与总结连续追问，深入任何细节（VIP 权益）。</p>
+
+        <h2>使用教程（三步完成）</h2>
+        <ol>
+          <li>粘贴链接：复制任意平台视频分享链接，粘贴到首页输入框。</li>
+          <li>选择清晰度：解析后从 360P 到 4K 自由挑选，也可仅音频 MP3。</li>
+          <li>保存到本地：点击立即下载，完成后一键存到你的设备。</li>
+        </ol>
+
+        <h2>套餐价格</h2>
+        <h3>免费版 ¥0 / 永久</h3>
+        <p>无限次视频下载、支持 1800+ 平台、字幕下载与导出、AI 思维导图生成、每日 3 次 AI 视频总结。</p>
+        <h3>VIP 高级版 ¥9.9 / 月</h3>
+        <p>无限次 AI 视频总结、AI 视频问答（对话追问）、字幕与思维导图不限量、含免费版全部功能。</p>
+
+        <h2>常见问题</h2>
+        <h3>需要安装软件吗？</h3>
+        <p>不需要，纯网页在线使用，手机浏览器同样可用。</p>
+        <h3>下载的视频有水印吗？</h3>
+        <p>无水印，最高支持 4K 清晰度。</p>
+        <h3>AI 总结免费吗？</h3>
+        <p>登录后免费用户每日 3 次，VIP 无限次。</p>
+
+        <p class="seo-kw">
+          关键词：视频下载 / 全网视频下载 / 在线视频下载 / 视频解析 / 视频下载器 / AI视频总结 / 视频字幕下载 /
+          视频思维导图 / B站视频下载 / 抖音视频下载 / YouTube下载 / 无水印视频下载 / 免费视频下载
+        </p>
+      </div>
+    </noscript>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

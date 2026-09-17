@@ -1,0 +1,15 @@
+{
+  "name": "秒存视频 - 全网视频一键下载",
+  "short_name": "秒存视频",
+  "description": "粘贴链接，一键下载全网视频。高清无水印，支持 AI 智能总结、字幕下载与思维导图。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#1777ff",
+  "icons": [
+    { "src": "/favicon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}
