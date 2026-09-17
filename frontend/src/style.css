@@ -107,6 +107,17 @@ body {
 
 .account {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-name {
+  white-space: nowrap;
+}
+
+.vip-pill {
+  white-space: nowrap;
 }
 
 .nav-login {
@@ -830,6 +841,32 @@ body {
   .nav-tag,
   .nav-links {
     display: none;
+  }
+
+  .navbar {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .nav-right {
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .vip-text {
+    display: none;
+  }
+
+  .vip-pill {
+    padding: 8px 10px;
+  }
+
+  .nav-name {
+    font-size: 16px;
+  }
+
+  .nav-register {
+    padding: 8px 14px;
   }
 
   .result {

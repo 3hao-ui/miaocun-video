@@ -828,7 +828,7 @@ onUnmounted(() => {
       </button>
       <button class="vip-pill" @click="scrollTo('pricing')">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z" /></svg>
-        开通 VIP
+        <span class="vip-text">开通 VIP</span>
       </button>
       <div class="account">
         <template v-if="!accountUi.loggedIn">
