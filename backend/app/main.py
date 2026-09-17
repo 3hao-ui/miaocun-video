@@ -58,6 +58,13 @@ app.add_middleware(
 
 db.init_db()  # 账号/订单/额度表，首次启动自动建表
 
+# 本机系统代理(127.0.0.1:65532)时开时关；requests(Stripe) 与 urllib(DeepSeek) 会自动读取
+# 系统代理，代理一关/异常即 SSL EOF 导致「创建支付会话失败」。API 类外联直连实测可用，
+# 故强制 bypass 系统代理走直连；视频下载仍由 apply_proxy 按域名显式指定代理，不受影响。
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+
 
 class ParseRequest(BaseModel):
     url: str
