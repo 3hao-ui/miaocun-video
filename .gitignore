@@ -9,6 +9,7 @@ backend/ffmpeg_bin/
 backend/cookies.txt
 backend/config.json
 backend/uvicorn.log
+backend/stripe_listen.log
 backend/app.db
 backend/app.db-*
 
