@@ -28,3 +28,4 @@ backend/uvicorn.log
 
 # 简历个人文件，不入库
 docs/简历-*.md
+docs/模拟面试*.md
