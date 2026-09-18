@@ -1,0 +1,7 @@
+{
+  "deepseek_api_key": "sk-YOUR_DEEPSEEK_KEY",
+  "stripe_secret_key": "sk_test_YOUR_STRIPE_SECRET",
+  "stripe_publishable_key": "pk_test_YOUR_STRIPE_PUBLISHABLE",
+  "stripe_webhook_secret": "whsec_YOUR_WEBHOOK_SECRET",
+  "jwt_secret": "REPLACE_WITH_LONG_RANDOM_STRING"
+}
