@@ -1,10 +1,23 @@
 import json
 import socket
+import time
 
 from fastapi.testclient import TestClient
 
 from app import db, main, security, settings, state, summarizer
 from app.services import media
+
+
+def _wait_task(client: TestClient, task_id: str, timeout: float = 5.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        res = client.get(f"/api/tasks/{task_id}")
+        assert res.status_code == 200
+        data = res.json()
+        if data["status"] in ("done", "error"):
+            return data
+        time.sleep(0.02)
+    raise AssertionError(f"Task {task_id} did not finish within {timeout}s")
 
 
 def _mock_public_dns(monkeypatch, ip: str = "93.184.216.34"):
@@ -66,9 +79,10 @@ def test_unified_subtitle_cache_shared_across_features(monkeypatch):
     token, _ = _register_and_login(client, "cache@example.com")
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 1) 提取字幕
+    # 1) 提取字幕并等待完成
     r_sub = client.post("/api/subtitle", json={"url": "https://example.com/shared?utm_source=x"})
     assert r_sub.status_code == 200
+    assert _wait_task(client, r_sub.json()["task_id"])["status"] == "done"
 
     # 2) 流式总结（换一个追踪参数）
     with client.stream(
@@ -80,13 +94,14 @@ def test_unified_subtitle_cache_shared_across_features(monkeypatch):
         assert resp.status_code == 200
         "".join(resp.iter_text())
 
-    # 3) 生成思维导图
+    # 3) 生成思维导图并等待完成
     r_map = client.post(
         "/api/mindmap",
         json={"url": "https://example.com/shared", "title": "共享缓存"},
         headers=headers,
     )
     assert r_map.status_code == 200
+    assert _wait_task(client, r_map.json()["task_id"])["status"] == "done"
 
     # 只触发了一次真实 fetch_subtitles
     assert len(fetch_calls) == 1

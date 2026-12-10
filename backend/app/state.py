@@ -29,6 +29,7 @@ TASKS_LOCK = threading.Lock()
 DOWNLOAD_SEM = threading.Semaphore(MAX_CONCURRENT_DOWNLOADS)
 SUMMARIZE_SEM = threading.Semaphore(1)
 SUBTITLE_LOCK = threading.Lock()
+SUBTITLE_KEY_LOCKS: dict[str, threading.Lock] = {}
 
 SUBTITLE_CACHE: dict[str, tuple[float, list[tuple[float, str]], str]] = {}
 SUMMARY_CACHE: dict[str, tuple[float, dict]] = {}
@@ -71,6 +72,7 @@ def reset_runtime_state() -> None:
     with TASKS_LOCK:
         TASKS.clear()
     SUBTITLE_CACHE.clear()
+    SUBTITLE_KEY_LOCKS.clear()
     SUMMARY_CACHE.clear()
     SUMMARY_MD_CACHE.clear()
     MINDMAP_CACHE.clear()

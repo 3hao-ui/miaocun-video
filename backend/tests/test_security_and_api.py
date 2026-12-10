@@ -23,6 +23,18 @@ def _register_and_login(client: TestClient, email: str = "user@example.com") -> 
     return data["token"], data["user"]
 
 
+def _wait_task(client: TestClient, task_id: str, timeout: float = 5.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        res = client.get(f"/api/tasks/{task_id}")
+        assert res.status_code == 200
+        data = res.json()
+        if data["status"] in ("done", "error"):
+            return data
+        time.sleep(0.02)
+    raise AssertionError(f"Task {task_id} did not finish within {timeout}s")
+
+
 # ---------------------------------------------------------------------------
 # 1. /api/cookies/* 守卫
 # ---------------------------------------------------------------------------
@@ -92,6 +104,7 @@ def test_mindmap_auth_quota_refund_and_vip(monkeypatch):
     headers = {"Authorization": f"Bearer {token}"}
 
     # 免费用户每日 5 次
+    free_task_ids = []
     for i in range(settings.FREE_MINDMAP_PER_DAY):
         r = client.post(
             "/api/mindmap",
@@ -100,6 +113,9 @@ def test_mindmap_auth_quota_refund_and_vip(monkeypatch):
         )
         assert r.status_code == 200
         assert r.json()["remaining"] == settings.FREE_MINDMAP_PER_DAY - 1 - i
+        free_task_ids.append(r.json()["task_id"])
+    for tid in free_task_ids:
+        assert _wait_task(client, tid)["status"] == "done"
 
     # 第 6 次触发 429
     r6 = client.post(
@@ -140,6 +156,7 @@ def test_mindmap_auth_quota_refund_and_vip(monkeypatch):
         "fetch_subtitles",
         lambda url, workdir: ([(0.0, "ok")], "zh"),
     )
+    vip_task_ids = []
     for i in range(7):
         rv = client.post(
             "/api/mindmap",
@@ -148,6 +165,9 @@ def test_mindmap_auth_quota_refund_and_vip(monkeypatch):
         )
         assert rv.status_code == 200
         assert rv.json()["remaining"] is None
+        vip_task_ids.append(rv.json()["task_id"])
+    for tid in vip_task_ids:
+        assert _wait_task(client, tid)["status"] == "done"
 
 
 # ---------------------------------------------------------------------------

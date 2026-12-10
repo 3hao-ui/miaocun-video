@@ -8,6 +8,7 @@
 import json
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -120,7 +121,7 @@ def get_subtitles_cached(
     workdir_parent: Path | None = None,
     cache_key: str | None = None,
 ) -> tuple[list[tuple[float, str]], str]:
-    """统一字幕缓存（1h TTL + 有界淘汰），避免摘要/字幕/导图/对话重复拉取同一视频。"""
+    """统一字幕缓存（1h TTL + 按 key 单飞锁 + 有界淘汰），避免并发重复拉取同一视频。"""
     key = cache_key or security.canonical_cache_key(url)
     now = time.time()
     with state.SUBTITLE_LOCK:
@@ -128,19 +129,28 @@ def get_subtitles_cached(
         if hit and now - hit[0] <= state.SUBTITLE_CACHE_TTL:
             state.CACHE_STATS["subtitle_hits"] += 1
             return hit[1], hit[2]
+        key_lock = state.SUBTITLE_KEY_LOCKS.setdefault(key, threading.Lock())
 
-    parent = workdir_parent or state.TEMP_DIR
-    workdir = parent / f"subcache_{uuid.uuid4().hex[:10]}"
-    try:
-        workdir.mkdir(parents=True, exist_ok=True)
-        cues, lang = fetch_subtitles(url, workdir)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+    with key_lock:
+        now = time.time()
+        with state.SUBTITLE_LOCK:
+            hit = state.SUBTITLE_CACHE.get(key)
+            if hit and now - hit[0] <= state.SUBTITLE_CACHE_TTL:
+                state.CACHE_STATS["subtitle_hits"] += 1
+                return hit[1], hit[2]
 
-    with state.SUBTITLE_LOCK:
-        state.CACHE_STATS["subtitle_misses"] += 1
-        state.cache_set(state.SUBTITLE_CACHE, key, (time.time(), cues, lang))
-    return cues, lang
+        parent = workdir_parent or state.TEMP_DIR
+        workdir = parent / f"subcache_{uuid.uuid4().hex[:10]}"
+        try:
+            workdir.mkdir(parents=True, exist_ok=True)
+            cues, lang = fetch_subtitles(url, workdir)
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+        with state.SUBTITLE_LOCK:
+            state.CACHE_STATS["subtitle_misses"] += 1
+            state.cache_set(state.SUBTITLE_CACHE, key, (time.time(), cues, lang))
+        return cues, lang
 
 
 def format_timestamp(seconds: float) -> str:
