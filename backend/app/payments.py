@@ -30,15 +30,17 @@ def _client() -> None:
 
 
 def _safe_base_url(origin: str | None, referer: str | None) -> str:
-    """从 Origin/Referer 推导前端站点根，仅允许 http/https，防开放重定向。"""
+    """从 Origin/Referer 推导前端站点根，仅允许命中白名单的 http/https 来源，防开放重定向。"""
+    allowed = set(settings.allowed_origins())
     for cand in (origin, referer):
         if not cand:
             continue
         parts = urlsplit(cand.strip())
         if parts.scheme in ("http", "https") and parts.netloc:
-            return f"{parts.scheme}://{parts.netloc}"
-    # 兜底：本地开发默认前端地址
-    return "http://localhost:5173"
+            base = f"{parts.scheme}://{parts.netloc}"
+            if base in allowed:
+                return base
+    return settings.default_base_url()
 
 
 def create_checkout_session(user: dict, origin: str | None, referer: str | None) -> dict:
@@ -69,7 +71,7 @@ def create_checkout_session(user: dict, origin: str | None, referer: str | None)
             success_url=success_url,
             cancel_url=cancel_url,
         )
-    except stripe.error.StripeError as exc:  # noqa: PERF203
+    except stripe.StripeError as exc:  # noqa: PERF203
         raise PaymentError(f"创建支付会话失败：{exc}") from exc
 
     db.create_order(
@@ -123,7 +125,7 @@ def handle_webhook(payload: bytes, sig_header: str | None) -> dict:
         stripe.Webhook.construct_event(payload, sig_header, secret)
     except ValueError as exc:
         raise PaymentError(f"Webhook 载荷无效：{exc}") from exc
-    except stripe.error.SignatureVerificationError as exc:
+    except stripe.SignatureVerificationError as exc:
         raise PaymentError(f"Webhook 签名校验失败：{exc}") from exc
 
     try:

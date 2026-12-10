@@ -1751,3 +1751,356 @@ body {
   min-width: 200px;
   justify-content: center;
 }
+
+.subtitle-exports {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: #f0f7ff;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stream-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink);
+  padding: 4px 2px;
+}
+
+.streaming-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--primary);
+  animation: mcv-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes mcv-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ---- 主题切换按钮 & 粘贴辅助按钮 ---- */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ring);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--sub);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.theme-toggle:hover {
+  background: rgba(23, 119, 255, 0.08);
+  color: var(--primary);
+}
+
+.input-util-btn {
+  border: none;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.input-util-btn:hover {
+  color: var(--primary);
+  background: rgba(23, 119, 255, 0.08);
+}
+
+/* ---- 历史记录条 ---- */
+.history-strip {
+  max-width: 960px;
+  margin: 0 auto 24px;
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.history-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sub);
+}
+
+.history-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 300px;
+  border: 1px solid var(--ring);
+  border-radius: 9999px;
+  background: var(--card-bg, #fff);
+  padding: 4px 8px 4px 12px;
+  gap: 6px;
+}
+
+.history-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.history-pick:hover .history-name {
+  color: var(--primary);
+}
+
+.history-platform {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: #e8efff;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.history-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.history-del {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--sub);
+  cursor: pointer;
+  line-height: 1;
+  font-size: 14px;
+}
+
+.history-del:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+
+/* ---- 字幕搜索与可点击时间戳 ---- */
+.subtitle-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.subtitle-filter-input {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ring);
+  background: var(--card-bg, #fff);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.subtitle-filter-input:focus {
+  border-color: var(--primary);
+}
+
+.subtitle-filter-count {
+  font-size: 12px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.subtitle-ts-link {
+  color: var(--primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.subtitle-ts-link:hover {
+  text-decoration: underline;
+}
+
+/* ---- AI 对话增强（快捷追问 + 安全 Markdown + 复制） ---- */
+.chat-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.chat-quick-label {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.chat-prompt-chip {
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--ring);
+  background: var(--card-bg, #fff);
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.chat-prompt-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.chat-bubble-md {
+  position: relative;
+}
+
+.chat-bubble-md p {
+  margin: 0 0 6px;
+}
+
+.chat-bubble-md p:last-child {
+  margin-bottom: 0;
+}
+
+.chat-bubble-md ul,
+.chat-bubble-md ol {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+
+.chat-bubble-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 12.5px;
+}
+
+.chat-copy-btn {
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--ring);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chat-copy-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* ---- 深色模式主题 ---- */
+[data-theme='dark'] {
+  --ink: #e2e8f0;
+  --sub: #94a3b8;
+  --bg: #0b1120;
+  --ring: #1e293b;
+  --card-bg: #111827;
+}
+
+[data-theme='dark'] .navbar {
+  background: rgba(15, 23, 42, 0.88);
+  border-bottom-color: #1e293b;
+}
+
+[data-theme='dark'] .card,
+[data-theme='dark'] .feature-card,
+[data-theme='dark'] .price-card,
+[data-theme='dark'] .ops-modal,
+[data-theme='dark'] .account-menu {
+  background: #111827;
+  border-color: #1e293b;
+  color: var(--ink);
+}
+
+[data-theme='dark'] .parse-form,
+[data-theme='dark'] .auth-input,
+[data-theme='dark'] .ops-input,
+[data-theme='dark'] .ops-textarea,
+[data-theme='dark'] .batch-input,
+[data-theme='dark'] .batch-select,
+[data-theme='dark'] .redeem-input {
+  background: #0f172a;
+  border-color: #334155;
+  color: var(--ink);
+}
+
+[data-theme='dark'] .parse-form input {
+  color: var(--ink);
+}
+
+[data-theme='dark'] .nav-tag,
+[data-theme='dark'] .chip,
+[data-theme='dark'] .btn-ghost,
+[data-theme='dark'] .panel-tabs,
+[data-theme='dark'] .stream-status,
+[data-theme='dark'] .chat-msg.assistant .chat-bubble {
+  background: #1e293b;
+  color: var(--ink);
+  border-color: #334155;
+}
+
+[data-theme='dark'] .chip.active,
+[data-theme='dark'] .panel-tab.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+[data-theme='dark'] .markdown-body {
+  color: var(--ink);
+}
+
+[data-theme='dark'] .mindmap-view {
+  background: #f8fafc;
+  border-radius: 10px;
+}

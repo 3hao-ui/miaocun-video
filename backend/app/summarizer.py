@@ -6,13 +6,18 @@
 """
 
 import json
-import os
 import re
+import shutil
+import time
 import urllib.error
 import urllib.request
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import yt_dlp
+
+from app import security, settings, state
 
 # 语言优先级：简中 → 繁中 → B站AI中文 → 英文 → 其余任意（yt-dlp 按顺序匹配可用语言）
 LANG_PRIORITY = ("zh-Hans", "zh-CN", "zh-Hant", "zh-TW", "zh", "ai-zh", "yue", "en")
@@ -66,7 +71,7 @@ def fetch_subtitles(url: str, workdir: Path) -> tuple[list[tuple[float, str]], s
 
     workdir 需为空目录；产物为 <id>.<lang>.vtt/srt，由调用方负责清理。
     """
-    from app import main as core
+    from app.services import media as core
 
     opts = core.base_opts()
     opts.update(
@@ -110,6 +115,34 @@ def fetch_subtitles(url: str, workdir: Path) -> tuple[list[tuple[float, str]], s
     return cues, lang
 
 
+def get_subtitles_cached(
+    url: str,
+    workdir_parent: Path | None = None,
+    cache_key: str | None = None,
+) -> tuple[list[tuple[float, str]], str]:
+    """统一字幕缓存（1h TTL + 有界淘汰），避免摘要/字幕/导图/对话重复拉取同一视频。"""
+    key = cache_key or security.canonical_cache_key(url)
+    now = time.time()
+    with state.SUBTITLE_LOCK:
+        hit = state.SUBTITLE_CACHE.get(key)
+        if hit and now - hit[0] <= state.SUBTITLE_CACHE_TTL:
+            state.CACHE_STATS["subtitle_hits"] += 1
+            return hit[1], hit[2]
+
+    parent = workdir_parent or state.TEMP_DIR
+    workdir = parent / f"subcache_{uuid.uuid4().hex[:10]}"
+    try:
+        workdir.mkdir(parents=True, exist_ok=True)
+        cues, lang = fetch_subtitles(url, workdir)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    with state.SUBTITLE_LOCK:
+        state.CACHE_STATS["subtitle_misses"] += 1
+        state.cache_set(state.SUBTITLE_CACHE, key, (time.time(), cues, lang))
+    return cues, lang
+
+
 def format_timestamp(seconds: float) -> str:
     seconds = int(seconds)
     h, rem = divmod(seconds, 3600)
@@ -141,15 +174,12 @@ def build_transcript(cues: list[tuple[float, str]], target_paragraphs: int = 12)
 
 
 # ---------------------------------------------------------------------------
-# LLM 链路（DeepSeek）：密钥只存本机 env / backend/config.json，不入库
+# LLM 链路（OpenAI 兼容抽象：默认 DeepSeek，可通过 llm_base_url / llm_model 切换）
 # ---------------------------------------------------------------------------
 
-DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions"
-# 2026-09 实测：deepseek-chat 已改名为 deepseek-flash；v4-pro 关闭 thinking 输出最稳
-DEFAULT_MODEL = "deepseek-v4-pro"
 MAX_OUTPUT_TOKENS = 4096
-CONFIG_FILE = Path(__file__).resolve().parent.parent / "config.json"
-# DeepSeek 上下文 64K token，中文字符约 1~1.5 token/字，留足余量取 40000 字
+CONFIG_FILE = settings.CONFIG_FILE
+# 上下文留足余量取 40000 字
 MAX_TRANSCRIPT_CHARS = 40000
 MAX_CHUNKS = 8
 
@@ -188,33 +218,67 @@ MERGE_SYSTEM = (
 
 
 class LLMNotConfiguredError(RuntimeError):
-    """未配置 DeepSeek API Key。"""
-
-
-def _read_config() -> dict:
-    if CONFIG_FILE.is_file():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
-    return {}
+    """未配置 LLM API Key。"""
 
 
 def llm_api_key() -> str | None:
-    key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
-    if key:
-        return key
-    key = str(_read_config().get("deepseek_api_key") or "").strip()
-    return key or None
+    return settings.llm_api_key()
 
 
 def llm_model() -> str:
-    return (
-        (os.environ.get("DEEPSEEK_MODEL") or "").strip()
-        or str(_read_config().get("deepseek_model") or "").strip()
-        or DEFAULT_MODEL
-    )
+    return settings.llm_model()
+
+
+def _build_llm_payload(messages: list[dict], *, stream: bool = False, json_mode: bool = False) -> bytes:
+    body: dict = {
+        "model": llm_model(),
+        "messages": messages,
+        "temperature": 0.3,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+    }
+    if settings.llm_disable_thinking():
+        body["thinking"] = {"type": "disabled"}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    if stream:
+        body["stream"] = True
+    return json.dumps(body).encode("utf-8")
+
+
+def _request_llm_json(messages: list[dict], *, timeout: int = 180, json_mode: bool = False) -> str:
+    api_key = llm_api_key()
+    if not api_key:
+        raise LLMNotConfiguredError(
+            "未配置 LLM API Key：请设置环境变量 LLM_API_KEY / DEEPSEEK_API_KEY，"
+            '或在 backend/config.json 写入 {"deepseek_api_key": "sk-..."}'
+        )
+    payload = _build_llm_payload(messages, stream=False, json_mode=json_mode)
+    url = settings.llm_chat_completions_url()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(1.0 * (2 ** attempt))
+                last_exc = exc
+                continue
+            raise RuntimeError(f"LLM 接口报错 HTTP {exc.code}：{body}") from exc
+        except urllib.error.URLError as exc:
+            if attempt < 2:
+                time.sleep(1.0 * (2 ** attempt))
+                last_exc = exc
+                continue
+            raise RuntimeError(f"LLM 网络请求失败：{exc.reason}") from exc
+    raise RuntimeError(f"LLM 接口调用失败：{last_exc}")
 
 
 def _loads_lenient(text: str) -> dict:
@@ -226,35 +290,8 @@ def _loads_lenient(text: str) -> dict:
 
 
 def _chat_json(messages: list[dict], timeout: int = 180) -> dict:
-    api_key = llm_api_key()
-    if not api_key:
-        raise LLMNotConfiguredError(
-            "未配置 DeepSeek API Key：请设置环境变量 DEEPSEEK_API_KEY，"
-            '或在 backend/config.json 写入 {"deepseek_api_key": "sk-..."}'
-        )
-    payload = json.dumps(
-        {
-            "model": llm_model(),
-            "messages": messages,
-            "temperature": 0.3,
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            # v4-pro 默认开启思维链，总结场景关闭以省时省 token、避免 JSON 被推理截断
-            "thinking": {"type": "disabled"},
-            "response_format": {"type": "json_object"},
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        DEEPSEEK_API_URL,
-        data=payload,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"DeepSeek 接口报错 HTTP {exc.code}：{body}") from exc
-    return _loads_lenient(data["choices"][0]["message"]["content"])
+    content = _request_llm_json(messages, timeout=timeout, json_mode=True)
+    return _loads_lenient(content)
 
 
 def _split_chunks(transcript: str, limit: int) -> list[str]:
@@ -398,6 +435,171 @@ def build_srt(cues: list[tuple[float, str]]) -> str:
     return "\n".join(out).strip() + "\n"
 
 
+def _seconds_to_vtt_ts(seconds: float) -> str:
+    return _seconds_to_srt_ts(seconds).replace(",", ".")
+
+
+def build_vtt(cues: list[tuple[float, str]]) -> str:
+    """由 (起始秒, 文本) 字幕行生成标准 WebVTT 文本。"""
+    out: list[str] = ["WEBVTT", ""]
+    n = len(cues)
+    for i, (start, text) in enumerate(cues):
+        end = cues[i + 1][0] if i + 1 < n else start + 2.0
+        if end <= start:
+            end = start + 1.0
+        out.append(f"{_seconds_to_vtt_ts(start)} --> {_seconds_to_vtt_ts(end)}")
+        out.append(text)
+        out.append("")
+    return "\n".join(out).strip() + "\n"
+
+
+def build_txt(cues: list[tuple[float, str]]) -> str:
+    """由 (起始秒, 文本) 字幕行生成带时间戳的纯文本讲稿。"""
+    lines = [f"[{format_timestamp(start)}] {text}" for start, text in cues if text.strip()]
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def summary_json_to_markdown(title: str, data: dict) -> str:
+    """把结构化总结 JSON 转为与前端一致的 Markdown 文本。"""
+    parts: list[str] = [f"# {title or '视频总结'}"]
+    summary_paras = data.get("summary") or []
+    if summary_paras:
+        parts.append("## 摘要\n" + "\n\n".join(str(p) for p in summary_paras))
+    highlights = data.get("highlights") or []
+    if highlights:
+        parts.append("## 亮点\n" + "\n".join(f"- {h}" for h in highlights))
+    tags = data.get("tags") or []
+    if tags:
+        parts.append(" ".join(f"#{t}" for t in tags))
+    chapters = data.get("chapters") or []
+    if chapters:
+        lines = [
+            f"- [{c.get('start', '')}] {c.get('title', '')}：{c.get('summary', '')}"
+            for c in chapters
+        ]
+        parts.append("## 章节时间线\n" + "\n".join(lines))
+    terms = data.get("terms") or []
+    if terms:
+        lines = [f"- {t.get('term', '')}：{t.get('definition', '')}" for t in terms]
+        parts.append("## 术语解释\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+SUMMARIZE_MD_SYSTEM = (
+    "你是视频内容分析助手。根据视频标题和带 [mm:ss] 时间戳的字幕稿直接输出结构化 Markdown 总结"
+    "（不要使用 ```markdown 代码块围栏包裹整篇输出，不要多余寒暄）。\n"
+    "请严格使用以下章节结构（全部简体中文，忠实原意，不编造）：\n"
+    "# 视频标题\n\n"
+    "## 摘要\n1~2 段高度概括视频核心主题与结论。\n\n"
+    "## 亮点\n- 核心要点（3~6 条）\n\n"
+    "#标签1 #标签2 #标签3\n\n"
+    "## 章节时间线\n- [mm:ss] 章节标题：百字内章节摘要（3~10 个，时间戳取自字幕稿且相邻不重复）\n\n"
+    "## 术语解释\n- 术语：一句话解释（3~8 个重要概念/专有名词，确实没有则略去此节）"
+)
+
+MERGE_MD_SYSTEM = (
+    "你是视频内容分析助手。用户给你同一长视频按时间顺序切分的若干片段分析结果（JSON 数组），"
+    "请直接汇总输出完整的结构化 Markdown 总结（不要使用 ```markdown 代码块围栏包裹，不要多余解释）。\n"
+    "严格使用以下结构（全部简体中文，忠实原意）：\n"
+    "# 视频标题\n\n"
+    "## 摘要\n1~2 段全局总括。\n\n"
+    "## 亮点\n- 核心要点（3~6 条）\n\n"
+    "#标签1 #标签2 #标签3\n\n"
+    "## 章节时间线\n- [mm:ss] 章节标题：百字内章节摘要（沿用并适度合并片段 chapters，总数 4~12，保持原时间戳）\n\n"
+    "## 术语解释\n- 术语：一句话解释（去重后最多 8 个）"
+)
+
+
+def _stream_chat_text(messages: list[dict], timeout: int = 180) -> Iterator[str]:
+    """流式调用 OpenAI 兼容 Chat Completions，逐块产出增量文本。"""
+    api_key = llm_api_key()
+    if not api_key:
+        raise LLMNotConfiguredError(
+            "未配置 LLM API Key：请设置环境变量 LLM_API_KEY / DEEPSEEK_API_KEY，"
+            '或在 backend/config.json 写入 {"deepseek_api_key": "sk-..."}'
+        )
+    payload = _build_llm_payload(messages, stream=True, json_mode=False)
+    req = urllib.request.Request(
+        settings.llm_chat_completions_url(),
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                body = line[5:].strip()
+                if body == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(body)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                content = delta.get("content")
+                if content:
+                    yield content
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"LLM 接口报错 HTTP {exc.code}：{body}") from exc
+
+
+def stream_summarize_video(title: str, transcript: str) -> Iterator[tuple[str, str]]:
+    """流式总结字幕稿，产出 ('status', msg) 与 ('delta', chunk) 事件。"""
+    if len(transcript) <= MAX_TRANSCRIPT_CHARS:
+        yield ("status", "AI 正在阅读字幕并实时生成总结…")
+        for delta in _stream_chat_text(
+            [
+                {"role": "system", "content": SUMMARIZE_MD_SYSTEM},
+                {"role": "user", "content": f"视频标题：{title}\n字幕稿：\n{transcript}"},
+            ]
+        ):
+            yield ("delta", delta)
+        return
+
+    chunks = _split_chunks(transcript, MAX_TRANSCRIPT_CHARS)
+    while len(chunks) > MAX_CHUNKS:
+        merged = []
+        for i in range(0, len(chunks), 2):
+            merged.append("\n".join(chunks[i:i + 2]))
+        chunks = merged
+    chunk_results = []
+    for i, chunk in enumerate(chunks, 1):
+        yield ("status", f"正在分段分析长视频（{i}/{len(chunks)}）…")
+        chunk_results.append(
+            _chat_json(
+                [
+                    {"role": "system", "content": CHUNK_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": f"视频标题：{title}\n片段 {i}/{len(chunks)}：\n{chunk}",
+                    },
+                ]
+            )
+        )
+    yield ("status", "正在汇总生成最终总结…")
+    for delta in _stream_chat_text(
+        [
+            {"role": "system", "content": MERGE_MD_SYSTEM},
+            {
+                "role": "user",
+                "content": f"视频标题：{title}\n各片段分析结果：\n"
+                + json.dumps(chunk_results, ensure_ascii=False),
+            },
+        ]
+    ):
+        yield ("delta", delta)
+
+
 # ---------------------------------------------------------------------------
 # 思维导图（第一批 C）：独立 LLM 调用输出 Markdown 层级大纲，前端用 markmap 渲染
 # 与已验收的 summarize_video 完全解耦，不共用提示词、不影响总结链路
@@ -416,35 +618,8 @@ MINDMAP_SYSTEM = (
 
 
 def _chat_text(messages: list[dict], timeout: int = 180) -> str:
-    """与 _chat_json 同源的对话调用，但返回原始文本（思维导图用 Markdown，不用 JSON 模式）。"""
-    api_key = llm_api_key()
-    if not api_key:
-        raise LLMNotConfiguredError(
-            "未配置 DeepSeek API Key：请设置环境变量 DEEPSEEK_API_KEY，"
-            '或在 backend/config.json 写入 {"deepseek_api_key": "sk-..."}'
-        )
-    payload = json.dumps(
-        {
-            "model": llm_model(),
-            "messages": messages,
-            "temperature": 0.3,
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            # v4-pro 默认开启思维链，此处关闭以省时省 token、避免正文被推理挤占
-            "thinking": {"type": "disabled"},
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        DEEPSEEK_API_URL,
-        data=payload,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"DeepSeek 接口报错 HTTP {exc.code}：{body}") from exc
-    return data["choices"][0]["message"]["content"].strip()
+    """与 _chat_json 同源的对话调用，但返回原始文本（思维导图/对话用）。"""
+    return _request_llm_json(messages, timeout=timeout, json_mode=False).strip()
 
 
 def _strip_fence(text: str) -> str:
@@ -525,3 +700,13 @@ def chat_with_context(
 ) -> str:
     """多轮追问：基于字幕稿+总结上下文，返回助手回复文本。"""
     return _chat_text(build_chat_messages(title, transcript, summary, history))
+
+
+def stream_chat_with_context(
+    title: str,
+    transcript: str,
+    summary: dict | None,
+    history: list[dict],
+) -> Iterator[str]:
+    """流式多轮追问：基于字幕稿+总结上下文，逐块产出回复文本。"""
+    return _stream_chat_text(build_chat_messages(title, transcript, summary, history))

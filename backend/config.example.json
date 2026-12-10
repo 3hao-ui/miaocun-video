@@ -1,7 +1,14 @@
 {
   "deepseek_api_key": "sk-YOUR_DEEPSEEK_KEY",
+  "llm_base_url": "https://api.deepseek.com",
+  "llm_model": "deepseek-chat",
   "stripe_secret_key": "sk_test_YOUR_STRIPE_SECRET",
   "stripe_publishable_key": "pk_test_YOUR_STRIPE_PUBLISHABLE",
   "stripe_webhook_secret": "whsec_YOUR_WEBHOOK_SECRET",
-  "jwt_secret": "REPLACE_WITH_LONG_RANDOM_STRING"
+  "jwt_secret": "REPLACE_WITH_LONG_RANDOM_STRING",
+  "admin_token": "",
+  "allowed_origins": [
+    "http://localhost:5173",
+    "https://your-domain.com"
+  ]
 }

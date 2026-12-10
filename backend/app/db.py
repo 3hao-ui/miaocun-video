@@ -20,11 +20,16 @@ def _today() -> str:
 
 
 @contextmanager
-def connect():
-    conn = sqlite3.connect(str(DB_FILE), timeout=15)
+def connect(immediate: bool = False):
+    if immediate:
+        conn = sqlite3.connect(str(DB_FILE), timeout=15, isolation_level=None)
+    else:
+        conn = sqlite3.connect(str(DB_FILE), timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    if immediate:
+        conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
         conn.commit()
@@ -61,7 +66,21 @@ CREATE TABLE IF NOT EXISTS usage (
     count   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day, feature)
 );
+CREATE TABLE IF NOT EXISTS history (
+    id            TEXT PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    url           TEXT NOT NULL,
+    canonical_url TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    platform      TEXT,
+    thumbnail     TEXT,
+    duration      TEXT,
+    summary_md    TEXT,
+    updated_at    REAL NOT NULL,
+    UNIQUE (user_id, canonical_url)
+);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id);
+CREATE INDEX IF NOT EXISTS idx_history_user_time ON history (user_id, updated_at DESC);
 """
 
 
@@ -159,30 +178,29 @@ def get_order_by_session(stripe_session_id: str) -> dict | None:
 
 
 def mark_order_paid(stripe_session_id: str, payment_intent: str | None = None) -> dict | None:
-    """幂等地把订单置为 paid。返回 (transitioned, order)。
+    """幂等地把订单置为 paid。返回 {transitioned, order}。
 
-    仅当订单存在且当前不是 paid 时才迁移（状态机禁止回退/重复处理）；
-    已 paid 的重复回调直接返回 transitioned=False，由调用方回 200。
+    使用 BEGIN IMMEDIATE 单事务原子迁移，仅首次 pending/非 paid → paid 时
+    transitioned=True，杜绝并发 webhook 重复发 VIP。
     """
     now = time.time()
-    with connect() as conn:
+    with connect(immediate=True) as conn:
         row = conn.execute(
             "SELECT * FROM orders WHERE stripe_session_id = ?", (stripe_session_id,)
         ).fetchone()
         if not row:
             return {"transitioned": False, "order": None}
-        order = dict(row)
-        if order["status"] == "paid":
-            return {"transitioned": False, "order": order}
-        conn.execute(
+        cur = conn.execute(
             "UPDATE orders SET status = 'paid', paid_at = ?, "
             "stripe_payment_intent = COALESCE(?, stripe_payment_intent) "
-            "WHERE stripe_session_id = ?",
+            "WHERE stripe_session_id = ? AND status != 'paid'",
             (now, payment_intent, stripe_session_id),
         )
-        order["status"] = "paid"
-        order["paid_at"] = now
-        return {"transitioned": True, "order": order}
+        updated = conn.execute(
+            "SELECT * FROM orders WHERE stripe_session_id = ?", (stripe_session_id,)
+        ).fetchone()
+        order = dict(updated) if updated else dict(row)
+        return {"transitioned": cur.rowcount == 1, "order": order}
 
 
 def list_orders(user_id: str, limit: int = 20) -> list[dict]:
@@ -221,6 +239,85 @@ def incr_usage(user_id: str, feature: str, delta: int = 1, day: str | None = Non
             (user_id, day, feature),
         ).fetchone()
     return row["count"] if row else 0
+
+
+def reserve_usage(
+    user_id: str, feature: str, limit: int, day: str | None = None
+) -> tuple[bool, int]:
+    """在单事务内原子检查并预扣一次当日额度，返回 (是否预扣成功, 当前计数)。"""
+    day = day or _today()
+    with connect(immediate=True) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO usage (user_id, day, feature, count) VALUES (?, ?, ?, 0)",
+            (user_id, day, feature),
+        )
+        cur = conn.execute(
+            "UPDATE usage SET count = count + 1 "
+            "WHERE user_id = ? AND day = ? AND feature = ? AND count < ?",
+            (user_id, day, feature, limit),
+        )
+        row = conn.execute(
+            "SELECT count FROM usage WHERE user_id = ? AND day = ? AND feature = ?",
+            (user_id, day, feature),
+        ).fetchone()
+        count = row["count"] if row else 0
+    return (cur.rowcount == 1, count)
+
+
+# ---------------------------------------------------------------------------
+# history（登录用户视频解析与 AI 总结历史记录持久化）
+# ---------------------------------------------------------------------------
+
+def upsert_history(
+    user_id: str,
+    url: str,
+    canonical_url: str,
+    title: str,
+    platform: str | None = None,
+    thumbnail: str | None = None,
+    duration: str | None = None,
+    summary_md: str | None = None,
+) -> dict:
+    hid = uuid.uuid4().hex
+    now = time.time()
+    clean_title = (title or "").strip() or "未命名视频"
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO history (id, user_id, url, canonical_url, title, platform, thumbnail, duration, summary_md, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (user_id, canonical_url) DO UPDATE SET "
+            "url = excluded.url, "
+            "title = excluded.title, "
+            "platform = COALESCE(excluded.platform, history.platform), "
+            "thumbnail = COALESCE(excluded.thumbnail, history.thumbnail), "
+            "duration = COALESCE(excluded.duration, history.duration), "
+            "summary_md = COALESCE(excluded.summary_md, history.summary_md), "
+            "updated_at = excluded.updated_at",
+            (hid, user_id, url, canonical_url, clean_title, platform, thumbnail, duration, summary_md, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM history WHERE user_id = ? AND canonical_url = ?",
+            (user_id, canonical_url),
+        ).fetchone()
+    return dict(row)
+
+
+def list_history(user_id: str, limit: int = 20) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM history WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_history(user_id: str, history_id: str) -> bool:
+    with connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM history WHERE id = ? AND user_id = ?",
+            (history_id, user_id),
+        )
+    return cur.rowcount > 0
 
 
 def decr_usage(user_id: str, feature: str, day: str | None = None) -> int:

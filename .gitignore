@@ -27,5 +27,11 @@ backend/logs/
 backend/uvicorn.log
 
 # 简历个人文件，不入库
+docs/简历.md
 docs/简历-*.md
 docs/模拟面试*.md
+
+# 测试缓存
+.pytest_cache/
+backend/.pytest_cache/
+.coverage

@@ -7,6 +7,7 @@
 """
 
 import re
+import sqlite3
 import time
 
 import bcrypt
@@ -18,6 +19,7 @@ from app import db, settings
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD = 6
 MAX_PASSWORD = 72  # bcrypt 只用前 72 字节
+_DUMMY_HASH = bcrypt.hashpw(b"dummy-timing-guard", bcrypt.gensalt()).decode("utf-8")
 
 
 class AuthError(HTTPException):
@@ -62,15 +64,21 @@ def register(email: str, password: str) -> dict:
         raise AuthError(400, f"密码最多 {MAX_PASSWORD} 位")
     if db.get_user_by_email(email):
         raise AuthError(409, "该邮箱已注册，请直接登录")
-    user = db.create_user(email, hash_password(password))
+    try:
+        user = db.create_user(email, hash_password(password))
+    except sqlite3.IntegrityError as exc:
+        raise AuthError(409, "该邮箱已注册，请直接登录") from exc
     return user
 
 
 def login(email: str, password: str) -> dict:
     email = (email or "").strip().lower()
     user = db.get_user_by_email(email)
-    # 用户不存在也走一次校验，避免通过响应时间枚举邮箱
-    if not user or not verify_password(password or "", user["password_hash"]):
+    # 用户不存在也走一次 bcrypt 校验，避免通过响应时间枚举邮箱
+    if not user:
+        verify_password(password or "", _DUMMY_HASH)
+        raise AuthError(401, "邮箱或密码错误")
+    if not verify_password(password or "", user["password_hash"]):
         raise AuthError(401, "邮箱或密码错误")
     return user
 

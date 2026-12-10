@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+temp/
+ffmpeg_bin/
+*.log
+app.db*
+config.json
+cookies.txt
+tests/
+.pytest_cache/
