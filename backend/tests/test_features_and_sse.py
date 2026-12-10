@@ -219,6 +219,8 @@ def test_summarize_stream_auth_ssrf_douyin_and_full_flow(monkeypatch):
         headers=headers,
     ) as resp3:
         assert resp3.status_code == 200
+        events3 = _parse_sse("".join(resp3.iter_text()))
+        assert events3[-1][0] == "done"
 
     r_429 = client.post(
         "/api/summarize/stream",

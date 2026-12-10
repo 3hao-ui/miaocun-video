@@ -272,14 +272,11 @@ def summarize_stream(req: SummarizeRequest, request: Request):
                         "remaining": remaining,
                     },
                 )
-        except BaseException as exc:
+        except Exception as exc:
             if refund_user_id and not refunded:
                 db.decr_usage(refund_user_id, "summary")
                 refunded = True
-            if isinstance(exc, Exception):
-                yield _sse_frame("error", {"message": str(exc)})
-            else:
-                raise
+            yield _sse_frame("error", {"message": str(exc)})
 
     return StreamingResponse(
         event_generator(),
