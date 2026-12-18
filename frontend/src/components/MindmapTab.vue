@@ -190,8 +190,13 @@ async function exportMindmapPng() {
     const { toPng } = await import('html-to-image')
     if (mm) mm.fit()
     await new Promise((r) => setTimeout(r, 350))
+    const isDark = document.documentElement.dataset.theme === 'dark'
     const dataUrl = await Promise.race([
-      toPng(mindmapSvg.value, { pixelRatio: 3, backgroundColor: '#ffffff', skipFonts: true }),
+      toPng(mindmapSvg.value, {
+        pixelRatio: 3,
+        backgroundColor: isDark ? '#0c1322' : '#ffffff',
+        skipFonts: true,
+      }),
       exportTimeout(),
     ])
     const a = document.createElement('a')
